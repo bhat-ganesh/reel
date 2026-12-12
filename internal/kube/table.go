@@ -18,15 +18,16 @@ import (
 type Resource struct {
 	Group, Version, Name string
 	Kind                 string // short display prefix, e.g. "deploy"
+	Obj                  string // lowercase object kind, e.g. "deployment"
 }
 
 func ParseResource(s string) (Resource, error) {
 	p := strings.Split(s, "/")
 	switch len(p) {
 	case 2:
-		return Resource{Version: p[0], Name: p[1], Kind: singular(p[1])}, nil
+		return Resource{Version: p[0], Name: p[1], Kind: singular(p[1]), Obj: singular(p[1])}, nil
 	case 3:
-		return Resource{Group: p[0], Version: p[1], Name: p[2], Kind: singular(p[2])}, nil
+		return Resource{Group: p[0], Version: p[1], Name: p[2], Kind: singular(p[2]), Obj: singular(p[2])}, nil
 	}
 	return Resource{}, fmt.Errorf("resource %q: want group/version/resource or v1/resource", s)
 }
@@ -43,23 +44,23 @@ func singular(s string) string {
 
 // DefaultResources is what `reel res` shows, in kubectl-ish order.
 var DefaultResources = []Resource{
-	{"", "v1", "pods", "pod"},
-	{"", "v1", "services", "svc"},
-	{"apps", "v1", "deployments", "deploy"},
-	{"apps", "v1", "statefulsets", "sts"},
-	{"apps", "v1", "daemonsets", "ds"},
-	{"apps", "v1", "replicasets", "rs"},
-	{"batch", "v1", "jobs", "job"},
-	{"batch", "v1", "cronjobs", "cronjob"},
-	{"autoscaling", "v2", "horizontalpodautoscalers", "hpa"},
-	{"policy", "v1", "poddisruptionbudgets", "pdb"},
-	{"networking.k8s.io", "v1", "ingresses", "ing"},
-	{"gateway.networking.k8s.io", "v1", "httproutes", "httproute"},
-	{"monitoring.coreos.com", "v1", "servicemonitors", "servicemonitor"},
-	{"", "v1", "persistentvolumeclaims", "pvc"},
-	{"", "v1", "configmaps", "cm"},
-	{"", "v1", "secrets", "secret"},
-	{"", "v1", "serviceaccounts", "sa"},
+	{"", "v1", "pods", "pod", "pod"},
+	{"", "v1", "services", "svc", "service"},
+	{"apps", "v1", "deployments", "deploy", "deployment"},
+	{"apps", "v1", "statefulsets", "sts", "statefulset"},
+	{"apps", "v1", "daemonsets", "ds", "daemonset"},
+	{"apps", "v1", "replicasets", "rs", "replicaset"},
+	{"batch", "v1", "jobs", "job", "job"},
+	{"batch", "v1", "cronjobs", "cronjob", "cronjob"},
+	{"autoscaling", "v2", "horizontalpodautoscalers", "hpa", "horizontalpodautoscaler"},
+	{"policy", "v1", "poddisruptionbudgets", "pdb", "poddisruptionbudget"},
+	{"networking.k8s.io", "v1", "ingresses", "ing", "ingress"},
+	{"gateway.networking.k8s.io", "v1", "httproutes", "httproute", "httproute"},
+	{"monitoring.coreos.com", "v1", "servicemonitors", "servicemonitor", "servicemonitor"},
+	{"", "v1", "persistentvolumeclaims", "pvc", "persistentvolumeclaim"},
+	{"", "v1", "configmaps", "cm", "configmap"},
+	{"", "v1", "secrets", "secret", "secret"},
+	{"", "v1", "serviceaccounts", "sa", "serviceaccount"},
 }
 
 // Table is a server-rendered table (the same columns kubectl prints).
@@ -78,8 +79,14 @@ func (c *Client) path(r Resource) string {
 
 // GetTable lists one resource type as a server-side Table for a label selector.
 // A type that doesn't exist (404) or isn't allowed (403) returns nil, nil.
-func (c *Client) GetTable(ctx context.Context, r Resource, selector string) (*Table, error) {
-	q := url.Values{"labelSelector": {selector}, "includeObject": {"Metadata"}}
+func (c *Client) GetTable(ctx context.Context, r Resource, selector, fieldSelector string) (*Table, error) {
+	q := url.Values{"includeObject": {"Metadata"}}
+	if selector != "" {
+		q.Set("labelSelector", selector)
+	}
+	if fieldSelector != "" {
+		q.Set("fieldSelector", fieldSelector)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.Config.Host, "/")+c.path(r)+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
@@ -126,7 +133,7 @@ func (c *Client) Tables(ctx context.Context, rs []Resource, selectors []string) 
 			wg.Add(1)
 			go func(j job) {
 				defer wg.Done()
-				t, err := c.GetTable(ctx, rs[j.ri], selectors[j.si])
+				t, err := c.GetTable(ctx, rs[j.ri], selectors[j.si], "")
 				if err != nil {
 					mu.Lock()
 					if firstErr == nil {
@@ -156,7 +163,7 @@ func (c *Client) Tables(ctx context.Context, rs []Resource, selectors []string) 
 				merged = &Table{Resource: t.Resource, Columns: t.Columns}
 			}
 			for _, row := range t.Rows {
-				uid := rowUID(row)
+				uid := string(RowMeta(row).UID)
 				if uid != "" {
 					if seen[uid] {
 						continue
@@ -173,14 +180,68 @@ func (c *Client) Tables(ctx context.Context, rs []Resource, selectors []string) 
 	return out, nil
 }
 
-func rowUID(r metav1.TableRow) string {
+// RowMeta extracts object metadata from a Table row (requested via includeObject=Metadata).
+func RowMeta(r metav1.TableRow) metav1.ObjectMeta {
 	var m struct {
-		Metadata struct {
-			UID string `json:"uid"`
-		} `json:"metadata"`
+		Metadata metav1.ObjectMeta `json:"metadata"`
 	}
-	if len(r.Object.Raw) > 0 && json.Unmarshal(r.Object.Raw, &m) == nil {
-		return m.Metadata.UID
+	if len(r.Object.Raw) > 0 {
+		_ = json.Unmarshal(r.Object.Raw, &m)
 	}
-	return ""
+	return m.Metadata
+}
+
+// Filter keeps rows for which keep returns true, dropping emptied tables.
+func Filter(ts []*Table, keep func(Resource, metav1.ObjectMeta) bool) []*Table {
+	var out []*Table
+	for _, t := range ts {
+		rows := t.Rows[:0:0]
+		for _, row := range t.Rows {
+			if keep(t.Resource, RowMeta(row)) {
+				rows = append(rows, row)
+			}
+		}
+		if len(rows) > 0 {
+			out = append(out, &Table{Resource: t.Resource, Columns: t.Columns, Rows: rows})
+		}
+	}
+	return out
+}
+
+// ByName fetches specific objects (resource -> names) in parallel and returns one
+// table per resource, in rs order. Used for manifest objects that carry no labels.
+func (c *Client) ByName(ctx context.Context, rs []Resource, names map[string][]string) []*Table {
+	type res struct {
+		ri  int
+		tab *Table
+	}
+	ch := make(chan res)
+	n := 0
+	for ri, r := range rs {
+		for _, name := range names[r.Name] {
+			n++
+			go func(ri int, r Resource, name string) {
+				t, _ := c.GetTable(ctx, r, "", "metadata.name="+name)
+				ch <- res{ri, t}
+			}(ri, r, name)
+		}
+	}
+	merged := make([]*Table, len(rs))
+	for ; n > 0; n-- {
+		x := <-ch
+		if x.tab == nil || len(x.tab.Rows) == 0 {
+			continue
+		}
+		if merged[x.ri] == nil {
+			merged[x.ri] = &Table{Resource: x.tab.Resource, Columns: x.tab.Columns}
+		}
+		merged[x.ri].Rows = append(merged[x.ri].Rows, x.tab.Rows...)
+	}
+	var out []*Table
+	for _, t := range merged {
+		if t != nil {
+			out = append(out, t)
+		}
+	}
+	return out
 }

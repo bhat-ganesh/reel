@@ -20,10 +20,11 @@ import (
 )
 
 type app struct {
-	cfg       *config.Config
-	context   string
-	namespace string
-	client    *kube.Client
+	cfg        *config.Config
+	context    string
+	namespace  string
+	everything bool
+	client     *kube.Client
 }
 
 // Execute runs reel.
@@ -41,7 +42,14 @@ func Execute(version string) int {
 		Long: `🎣 reel works on one Helm release at a time, fast, even in huge namespaces.
 
 <release> can be a name, "." (fuzzy-match your current git branch), or omitted
-for a fuzzy picker. [component] narrows to pods with that component label.`,
+for a fuzzy picker. [component] narrows to pods with that component label.
+
+Objects are matched exactly: what the release's Helm manifest defines, plus what
+those create (ReplicaSets, Pods, Jobs, PVCs). Use -e for anything carrying the
+release's labels (leftovers from old revisions, other releases reusing labels).
+
+Cluster/namespace: -C/--context and -n on any command; otherwise
+$REEL_CONTEXT/$REEL_NAMESPACE, then config, then your current kubectx/kubens.`,
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -49,8 +57,9 @@ for a fuzzy picker. [component] narrows to pods with that component label.`,
 			HiddenDefaultCmd: true,
 		},
 	}
-	root.PersistentFlags().StringVar(&a.context, "context", firstNonEmpty(os.Getenv("REEL_CONTEXT"), cfg.Context), "kube context (default: kubeconfig current)")
-	root.PersistentFlags().StringVarP(&a.namespace, "namespace", "n", firstNonEmpty(os.Getenv("REEL_NAMESPACE"), cfg.Namespace), "namespace (default: kubeconfig current)")
+	root.PersistentFlags().StringVarP(&a.context, "context", "C", firstNonEmpty(os.Getenv("REEL_CONTEXT"), cfg.Context), "kube context / cluster (default: current, as set by kubectx)")
+	root.PersistentFlags().StringVarP(&a.namespace, "namespace", "n", firstNonEmpty(os.Getenv("REEL_NAMESPACE"), cfg.Namespace), "namespace (default: current, as set by kubens)")
+	root.PersistentFlags().BoolVarP(&a.everything, "everything", "e", false, "match everything with the release's labels, not just what its manifest owns")
 
 	root.AddGroup(&cobra.Group{ID: "kube", Title: "Kubernetes:"}, &cobra.Group{ID: "helm", Title: "Helm:"})
 	a.addKube(root)

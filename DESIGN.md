@@ -31,7 +31,7 @@ same `client-go` that kubectl uses.
 | Technique | Why it matters | Effect |
 |---|---|---|
 | **Read Helm release metadata only** | `helm list` downloads and decodes every release secret (base64 → gzip → JSON). The name, revision and status are already in the secret's labels. reel lists metadata only, with `status!=superseded` filtered on the server | 8.2s → 0.27s |
-| **Parallel fan-out** | `res` sends one request per resource type × label selector, all at once over a single HTTP/2 connection. Client-side rate limiting is off | 5.0s → 0.29s |
+| **Parallel fan-out** | `res` sends one request per resource type × label selector, all at once over a single HTTP/2 connection, while the manifest loads alongside. Client-side rate limiting is off | 5.0s → ~0.35s |
 | **Server-side tables** | Asks the API server for `as=Table`, the same columns kubectl prints, for built-in types and CRDs alike. reel doesn't ship any printers | less code, CRDs come free |
 | **No API discovery** | Resource types are listed in the code as group/version/resource. A type the cluster doesn't have just returns 404 and is skipped | saves a round trip every run |
 | **Token cache** | Exec credential plugins like `aws eks get-token` take about 300ms per run. reel caches the token (mode 0600, until it expires) and drops it on a 401 | saves ~300ms every run |
@@ -50,10 +50,17 @@ same `client-go` that kubectl uses.
 
 ## Finding a release's objects
 
-Charts use different labels: hw-style charts use `release=`, sub-charts use
-`app.kubernetes.io/instance=`. reel queries **every** configured selector in
-parallel and merges the results by UID. `[component]` adds
-`<componentLabel>=<value>` to each selector.
+1. **Label queries:** every configured selector (`app.kubernetes.io/instance=`, `release=`, …), for every resource type, all in parallel, merged by UID.
+2. **The manifest,** fetched at the same time. One `LIST` of `owner=helm,status=deployed,name=<rel>` returns the deployed revision, so no extra round trip is needed. Hook manifests and `*List` items count too.
+3. **Exact filter (the default).** Keep an object if it's in the manifest, or if its owner chain leads there:
+   - Pod → ReplicaSet `<deploy>-<pod-template-hash>` → Deployment
+   - Pod → Job `<cronjob>-<digits>` → CronJob
+   - Pod / Job / ReplicaSet → a manifest owner
+   - PVC named `<claimTemplate>-<sts>-<n>`
+   Leftovers from old revisions and other releases that reuse the labels drop out.
+4. **Unlabelled manifest objects** (e.g. CronJobs inside a `CronJobList`) are fetched by `metadata.name`, in parallel.
+
+`-e/--everything` skips step 3, so you get the union of labels and manifest. If the name isn't a Helm release, reel falls back to labels and says so.
 
 Release argument: a name, `.` (the current git branch slug, trimmed down to
 the longest prefix that matches a release, since names are often truncated),
@@ -62,8 +69,8 @@ no terminal it fails and lists the options, so scripts work.
 
 ## Target cluster
 
-Flags > `REEL_CONTEXT`/`REEL_NAMESPACE` > config > kubeconfig current context.
-By default reel follows kubectx/kubens.
+`-C/--context` and `-n` on any command > `REEL_CONTEXT`/`REEL_NAMESPACE` > config >
+kubeconfig's current context and namespace. By default reel follows kubectx/kubens.
 
 ## Trade-offs / later
 

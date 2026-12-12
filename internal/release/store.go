@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -24,6 +25,9 @@ import (
 
 	"github.com/bhat-ganesh/reel/internal/kube"
 )
+
+// ErrNotFound means no Helm release with that name exists in the namespace.
+var ErrNotFound = errors.New("helm release not found")
 
 var secretsGVR = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
 
@@ -90,6 +94,9 @@ type Release struct {
 	} `json:"chart"`
 	Config   map[string]any `json:"config"`
 	Manifest string         `json:"manifest"`
+	Hooks    []struct {
+		Manifest string `json:"manifest"`
+	} `json:"hooks"`
 }
 
 // Get decodes one revision (rev <= 0 means latest).
@@ -123,7 +130,7 @@ func Revisions(ctx context.Context, c *kube.Client, name string) ([]int, error) 
 		}
 	}
 	if len(revs) == 0 {
-		return nil, fmt.Errorf("release %q not found in %s", name, c.Namespace)
+		return nil, fmt.Errorf("%w: %q in %s/%s", ErrNotFound, name, c.Context, c.Namespace)
 	}
 	sort.Ints(revs)
 	return revs, nil

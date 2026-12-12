@@ -1,0 +1,74 @@
+package release
+
+import (
+	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+const manifest = `---
+# Source: app/templates/deploy.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+---
+apiVersion: batch/v1
+kind: CronJobList
+items:
+  - apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: nightly
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+`
+
+func owner(kind, name string) []metav1.OwnerReference {
+	return []metav1.OwnerReference{{Kind: kind, Name: name}}
+}
+
+func TestOwned(t *testing.T) {
+	r := &Release{Manifest: manifest}
+	r.Hooks = append(r.Hooks, struct {
+		Manifest string `json:"manifest"`
+	}{Manifest: "kind: Job\nmetadata:\n  name: migrate\n"})
+	o := NewOwned(r)
+
+	cases := []struct {
+		desc, kind, name string
+		labels           map[string]string
+		owners           []metav1.OwnerReference
+		want             bool
+	}{
+		{"manifest object", "service", "web", nil, nil, true},
+		{"item of a List", "cronjob", "nightly", nil, nil, true},
+		{"hook", "job", "migrate", nil, nil, true},
+		{"rs of deployment", "replicaset", "web-5f9565f77", nil, owner("Deployment", "web"), true},
+		{"pod via rs hash", "pod", "web-5f9565f77-abcde", map[string]string{"pod-template-hash": "5f9565f77"}, owner("ReplicaSet", "web-5f9565f77"), true},
+		{"pod of sts", "pod", "db-0", nil, owner("StatefulSet", "db"), true},
+		{"job of cronjob", "job", "nightly-29944020", nil, owner("CronJob", "nightly"), true},
+		{"pod of cronjob job", "pod", "nightly-29944020-x1", nil, owner("Job", "nightly-29944020"), true},
+		{"sts pvc", "persistentvolumeclaim", "data-db-0", nil, nil, true},
+		{"leftover from old revision", "service", "old-opensearch", nil, nil, false},
+		{"other release's pod sharing labels", "pod", "web2-abc-x", map[string]string{"pod-template-hash": "abc"}, owner("ReplicaSet", "web2-abc"), false},
+		{"name prefix is not enough", "deployment", "web-extra", nil, nil, false},
+	}
+	for _, c := range cases {
+		if got := o.Has(c.kind, c.name, c.labels, c.owners); got != c.want {
+			t.Errorf("%s: Has(%s/%s)=%v want %v", c.desc, c.kind, c.name, got, c.want)
+		}
+	}
+}

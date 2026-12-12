@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/bhat-ganesh/reel/internal/kube"
+	"github.com/bhat-ganesh/reel/internal/release"
 	"github.com/bhat-ganesh/reel/internal/ui"
 )
 
@@ -47,9 +48,19 @@ func (a *app) addKube(root *cobra.Command) {
 				}
 				rs = append(rs, r)
 			}
+			a.where(c, rel)
+			sc := a.startScope(ctx, c, rel)
 			tables, err := c.Tables(ctx, rs, a.cfg.SelectorsFor(rel, ""))
 			if err != nil {
 				return err
+			}
+			owned, err := sc.wait()
+			if err != nil {
+				return err
+			}
+			if owned != nil {
+				tables = kube.Filter(tables, func(r kube.Resource, m metav1.ObjectMeta) bool { return sc.keep(r.Obj, m) })
+				tables = addUnlabelled(ctx, c, rs, tables, owned)
 			}
 			if len(tables) == 0 {
 				return fmt.Errorf("nothing found for %q in %s/%s (selectors: %s)", rel, c.Context, c.Namespace, strings.Join(a.cfg.SelectorsFor(rel, ""), " | "))
@@ -79,11 +90,19 @@ func (a *app) addKube(root *cobra.Command) {
 			}
 			podRes := []kube.Resource{kube.DefaultResources[0]}
 			sel := a.cfg.SelectorsFor(rel, relArg(args, 1))
+			if !watch {
+				a.where(c, rel)
+			}
+			sc := a.startScope(ctx, c, rel) // loads in parallel with the first pod list
 			for {
 				tables, err := c.Tables(ctx, podRes, sel)
 				if err != nil {
 					return err
 				}
+				if _, err := sc.wait(); err != nil {
+					return err
+				}
+				tables = kube.Filter(tables, func(r kube.Resource, m metav1.ObjectMeta) bool { return sc.keep(r.Obj, m) })
 				if watch {
 					fmt.Print("\x1b[H\x1b[2J")
 					fmt.Println(ui.Dim(fmt.Sprintf("%s  %s/%s  every 2s, Ctrl-C to stop", time.Now().Format("15:04:05"), c.Context, c.Namespace)))
@@ -132,7 +151,7 @@ func (a *app) addKube(root *cobra.Command) {
 				opts.SinceSeconds = &s
 			}
 			if all {
-				ps, err := c.Pods(ctx, a.cfg.SelectorsFor(rel, relArg(args, 1)))
+				ps, err := a.releasePods(ctx, c, rel, relArg(args, 1))
 				if err != nil {
 					return err
 				}
@@ -350,6 +369,45 @@ func (a *app) addCustom(root *cobra.Command) {
 
 // ---- helpers ----
 
+// addUnlabelled fetches manifest objects the label selectors missed (charts
+// don't always label everything) and merges them in, keeping rs order.
+func addUnlabelled(ctx context.Context, c *kube.Client, rs []kube.Resource, tables []*kube.Table, owned *release.Owned) []*kube.Table {
+	have := map[string]map[string]bool{}
+	byRes := map[string]*kube.Table{}
+	for _, t := range tables {
+		byRes[t.Resource.Name] = t
+		have[t.Resource.Name] = map[string]bool{}
+		for _, row := range t.Rows {
+			have[t.Resource.Name][kube.RowMeta(row).Name] = true
+		}
+	}
+	missing := map[string][]string{}
+	for _, r := range rs {
+		for name := range owned.Names(r.Obj) {
+			if !have[r.Name][name] {
+				missing[r.Name] = append(missing[r.Name], name)
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return tables
+	}
+	for _, t := range c.ByName(ctx, rs, missing) {
+		if cur := byRes[t.Resource.Name]; cur != nil {
+			cur.Rows = append(cur.Rows, t.Rows...)
+		} else {
+			byRes[t.Resource.Name] = t
+		}
+	}
+	var out []*kube.Table
+	for _, r := range rs {
+		if t := byRes[r.Name]; t != nil {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 func (a *app) relClient(ctx context.Context, arg string) (string, *kube.Client, error) {
 	c, err := a.kube()
 	if err != nil {
@@ -367,7 +425,7 @@ func splitDash(cmd *cobra.Command, args []string) ([]string, []string) {
 }
 
 func (a *app) pickPod(ctx context.Context, c *kube.Client, rel, comp string, runningOnly bool) (*corev1.Pod, error) {
-	ps, err := c.Pods(ctx, a.cfg.SelectorsFor(rel, comp))
+	ps, err := a.releasePods(ctx, c, rel, comp)
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +459,7 @@ func (a *app) pickPod(ctx context.Context, c *kube.Client, rel, comp string, run
 }
 
 func (a *app) firstRunning(ctx context.Context, c *kube.Client, rel, comp string) (*corev1.Pod, error) {
-	ps, err := c.Pods(ctx, a.cfg.SelectorsFor(rel, comp))
+	ps, err := a.releasePods(ctx, c, rel, comp)
 	if err != nil {
 		return nil, err
 	}
@@ -625,6 +683,10 @@ func describePod(ctx context.Context, c *kube.Client, p *corev1.Pod) error {
 }
 
 func (a *app) portForward(ctx context.Context, c *kube.Client, rel string, want, local int) error {
+	sc := a.startScope(ctx, c, rel)
+	if _, err := sc.wait(); err != nil {
+		return err
+	}
 	var svcs []corev1.Service
 	seen := map[types.UID]bool{}
 	for _, s := range a.cfg.SelectorsFor(rel, "") {
@@ -633,7 +695,7 @@ func (a *app) portForward(ctx context.Context, c *kube.Client, rel string, want,
 			return err
 		}
 		for _, sv := range l.Items {
-			if !seen[sv.UID] && len(sv.Spec.Selector) > 0 {
+			if !seen[sv.UID] && len(sv.Spec.Selector) > 0 && sc.keep("service", sv.ObjectMeta) {
 				seen[sv.UID] = true
 				svcs = append(svcs, sv)
 			}
@@ -698,6 +760,10 @@ func (a *app) portForward(ctx context.Context, c *kube.Client, rel string, want,
 }
 
 func (a *app) restart(ctx context.Context, c *kube.Client, rel string) error {
+	sc := a.startScope(ctx, c, rel)
+	if _, err := sc.wait(); err != nil {
+		return err
+	}
 	type target struct{ kind, name string }
 	var ts []target
 	seen := map[string]bool{}
@@ -711,13 +777,13 @@ func (a *app) restart(ctx context.Context, c *kube.Client, rel string) error {
 			return err
 		}
 		for _, d := range dl.Items {
-			if !seen["deploy/"+d.Name] {
+			if !seen["deploy/"+d.Name] && sc.keep("deployment", d.ObjectMeta) {
 				seen["deploy/"+d.Name] = true
 				ts = append(ts, target{"deploy", d.Name})
 			}
 		}
 		for _, d := range sl.Items {
-			if !seen["sts/"+d.Name] {
+			if !seen["sts/"+d.Name] && sc.keep("statefulset", d.ObjectMeta) {
 				seen["sts/"+d.Name] = true
 				ts = append(ts, target{"sts", d.Name})
 			}

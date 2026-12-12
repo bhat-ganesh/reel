@@ -7,9 +7,9 @@ func TestScore(t *testing.T) {
 		s, q string
 		ok   bool
 	}{
-		{"hw-admin-1-pls-904", "pls", true},
-		{"hw-admin-1-pls-904", "hwp9", true}, // subsequence
-		{"hw-admin-1-pls-904", "zzz", false},
+		{"shop-api-1-feat-904", "feat", true},
+		{"shop-api-1-feat-904", "sap9", true}, // subsequence
+		{"shop-api-1-feat-904", "zzz", false},
 		{"anything", "", true},
 	}
 	for _, c := range cases {
@@ -17,7 +17,7 @@ func TestScore(t *testing.T) {
 			t.Errorf("score(%q,%q) ok=%v want %v", c.s, c.q, ok, c.ok)
 		}
 	}
-	sub, _ := score("hw-admin-pls", "pls")
+	sub, _ := score("shop-api-pls", "pls")
 	seq, _ := score("p-l-s-thing", "pls")
 	if sub >= seq {
 		t.Errorf("substring (%d) should beat subsequence (%d)", sub, seq)
