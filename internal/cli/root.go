@@ -66,7 +66,7 @@ context and namespace.`,
 	root.PersistentFlags().BoolVar(&a.finished, "finished", false, "include finished cronjob/job runs (Completed pods, complete Jobs)")
 	root.PersistentFlags().BoolVarP(&a.everything, "everything", "e", false, "everything: finished runs plus leftovers that still carry the release's labels")
 
-	root.PersistentFlags().StringVar(&a.colorMode, "color", "auto", "color output: auto, always or never (always keeps color through pipes, e.g. `| less -R`)")
+	root.PersistentFlags().StringVar(&a.colorMode, "color", "auto", "color output: auto, always or never (always keeps color through pipes, e.g. piping into less -R)")
 	_ = root.RegisterFlagCompletionFunc("color", cobra.FixedCompletions([]string{"auto", "always", "never"}, cobra.ShellCompDirectiveNoFileComp))
 	root.PersistentPreRunE = func(*cobra.Command, []string) error { return ui.SetColor(a.colorMode) }
 
