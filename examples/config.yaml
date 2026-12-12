@@ -1,0 +1,32 @@
+# ~/.config/reel/config.yaml  (or $REEL_CONFIG). Every key is optional.
+
+# Pin a cluster/namespace instead of following kubectx/kubens.
+# (Precedence: --context/-n flags > REEL_CONTEXT/REEL_NAMESPACE > this file > kubeconfig.)
+context: my-review-cluster
+namespace: review
+
+# How to find a release's objects. {release} = release name. All selectors are
+# queried in parallel and merged, which covers sub-charts using other conventions.
+selectors:
+  - app.kubernetes.io/instance={release}
+  - release={release}
+
+# Label used by the optional [component] argument (`reel logs my-app web`).
+componentLabel: app.kubernetes.io/component
+
+# Extra types for `reel res` (group/version/resource; core = v1/<resource>).
+# Types the cluster doesn't have are skipped silently.
+resources:
+  - gateway.envoyproxy.io/v1alpha1/backendtrafficpolicies
+  - argoproj.io/v1alpha1/rollouts
+
+# Your own shortcuts → `reel <name> <release> [-- extra args]`
+commands:
+  rails:
+    description: Rails console in a web pod
+    component: web
+    command: [bin/rails, console]
+  psql:
+    description: psql inside the bundled postgres
+    component: postgresql
+    command: [psql, -U, postgres]

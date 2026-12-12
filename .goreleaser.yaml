@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+project_name: reel
+
+before:
+  hooks:
+    - go mod tidy
+    - sh -c 'mkdir -p completions && for s in bash zsh fish; do go run . completion $s > completions/reel.$s; done'
+
+builds:
+  - env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [README.md, LICENSE, completions/*]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^docs:", "^test:", "^ci:", "^chore:"]
+
+homebrew_casks:
+  - name: reel
+    repository:
+      owner: bhat-ganesh
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    homepage: https://github.com/bhat-ganesh/reel
+    description: "Fast, release-focused CLI for Kubernetes: everything about one Helm release in a single command"
+    license: Apache-2.0
+    # no tap token yet → build the cask into dist/ but don't push it
+    skip_upload: '{{ if isEnvSet "HOMEBREW_TAP_GITHUB_TOKEN" }}false{{ else }}true{{ end }}'
+    completions:
+      bash: completions/reel.bash
+      zsh: completions/reel.zsh
+      fish: completions/reel.fish
+    hooks:
+      post:
+        # binaries aren't notarized; drop the quarantine flag so macOS runs them
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/reel"]
+          end

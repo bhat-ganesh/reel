@@ -1,0 +1,755 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/spf13/cobra"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/bhat-ganesh/reel/internal/kube"
+	"github.com/bhat-ganesh/reel/internal/ui"
+)
+
+func (a *app) addKube(root *cobra.Command) {
+	relComp := func(cmd *cobra.Command, args []string, s string) ([]string, cobra.ShellCompDirective) {
+		return a.completeRelease(cmd, args, s)
+	}
+
+	// ---- res ----
+	var wide bool
+	res := &cobra.Command{
+		Use: "res [release]", Aliases: []string{"r"}, GroupID: "kube",
+		Short: "Everything a release owns (parallel, server-rendered tables)",
+		Args:  cobra.MaximumNArgs(1), ValidArgsFunction: relComp,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			rel, c, err := a.relClient(ctx, relArg(args, 0))
+			if err != nil {
+				return err
+			}
+			rs := append([]kube.Resource{}, kube.DefaultResources...)
+			for _, s := range a.cfg.Resources {
+				r, err := kube.ParseResource(s)
+				if err != nil {
+					return err
+				}
+				rs = append(rs, r)
+			}
+			tables, err := c.Tables(ctx, rs, a.cfg.SelectorsFor(rel, ""))
+			if err != nil {
+				return err
+			}
+			if len(tables) == 0 {
+				return fmt.Errorf("nothing found for %q in %s/%s (selectors: %s)", rel, c.Context, c.Namespace, strings.Join(a.cfg.SelectorsFor(rel, ""), " | "))
+			}
+			for i, t := range tables {
+				if i > 0 {
+					fmt.Println()
+				}
+				printTable(os.Stdout, t, wide, true)
+			}
+			return nil
+		},
+	}
+	res.Flags().BoolVarP(&wide, "wide", "o", false, "show extra (wide) columns")
+
+	// ---- pods ----
+	var watch bool
+	pods := &cobra.Command{
+		Use: "pods [release] [component]", Aliases: []string{"p"}, GroupID: "kube",
+		Short: "Pods of a release (wide), -w to watch",
+		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			rel, c, err := a.relClient(ctx, relArg(args, 0))
+			if err != nil {
+				return err
+			}
+			podRes := []kube.Resource{kube.DefaultResources[0]}
+			sel := a.cfg.SelectorsFor(rel, relArg(args, 1))
+			for {
+				tables, err := c.Tables(ctx, podRes, sel)
+				if err != nil {
+					return err
+				}
+				if watch {
+					fmt.Print("\x1b[H\x1b[2J")
+					fmt.Println(ui.Dim(fmt.Sprintf("%s  %s/%s  every 2s, Ctrl-C to stop", time.Now().Format("15:04:05"), c.Context, c.Namespace)))
+				}
+				if len(tables) == 0 {
+					fmt.Println("no pods")
+				} else {
+					printTable(os.Stdout, tables[0], true, false)
+				}
+				if !watch {
+					return nil
+				}
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-time.After(2 * time.Second):
+				}
+			}
+		},
+	}
+	pods.Flags().BoolVarP(&watch, "watch", "w", false, "refresh every 2s")
+
+	// ---- logs ----
+	var (
+		all, previous, noFollow bool
+		container               string
+		tail                    int64
+		since                   time.Duration
+	)
+	logs := &cobra.Command{
+		Use: "logs [release] [component]", Aliases: []string{"l"}, GroupID: "kube",
+		Short: "Follow logs: pick a pod, or -a for every pod at once",
+		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			rel, c, err := a.relClient(ctx, relArg(args, 0))
+			if err != nil {
+				return err
+			}
+			opts := corev1.PodLogOptions{Follow: !noFollow && !previous, Previous: previous}
+			if tail >= 0 {
+				opts.TailLines = &tail
+			}
+			if since > 0 {
+				s := int64(since.Seconds())
+				opts.SinceSeconds = &s
+			}
+			if all {
+				ps, err := c.Pods(ctx, a.cfg.SelectorsFor(rel, relArg(args, 1)))
+				if err != nil {
+					return err
+				}
+				return streamAll(ctx, c, ps, container, opts)
+			}
+			pod, err := a.pickPod(ctx, c, rel, relArg(args, 1), false)
+			if err != nil {
+				return err
+			}
+			ctr, err := pickContainer(pod, container, rel)
+			if err != nil {
+				return err
+			}
+			opts.Container = ctr
+			rc, err := c.CS.CoreV1().Pods(c.Namespace).GetLogs(pod.Name, &opts).Stream(ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = rc.Close() }()
+			_, err = io.Copy(os.Stdout, rc)
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		},
+	}
+	logs.Flags().BoolVarP(&all, "all", "a", false, "stream every pod/container of the release, prefixed")
+	logs.Flags().BoolVarP(&previous, "previous", "p", false, "logs of the previous (crashed) container")
+	logs.Flags().BoolVar(&noFollow, "no-follow", false, "print and exit instead of following")
+	logs.Flags().StringVarP(&container, "container", "c", "", "container name")
+	logs.Flags().Int64Var(&tail, "tail", 200, "lines of history (-1 = all)")
+	logs.Flags().DurationVar(&since, "since", 0, "only logs newer than this, e.g. 10m")
+
+	// ---- exec ----
+	var execCtr string
+	execCmd := &cobra.Command{
+		Use: "exec [release] [component] [-- command...]", Aliases: []string{"x", "sh"}, GroupID: "kube",
+		Short: "Shell (or command) in a pod",
+		Args:  cobra.ArbitraryArgs, ValidArgsFunction: relComp,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			pos, command := splitDash(cmd, args)
+			if len(pos) > 2 {
+				return fmt.Errorf("too many arguments (put the command after --)")
+			}
+			if len(command) == 0 {
+				command = []string{"sh", "-c", "command -v bash >/dev/null && exec bash || exec sh"}
+			}
+			rel, c, err := a.relClient(ctx, relArg(pos, 0))
+			if err != nil {
+				return err
+			}
+			pod, err := a.pickPod(ctx, c, rel, relArg(pos, 1), true)
+			if err != nil {
+				return err
+			}
+			ctr, err := pickContainer(pod, execCtr, rel)
+			if err != nil {
+				return err
+			}
+			return c.Exec(ctx, pod.Name, ctr, command)
+		},
+	}
+	execCmd.Flags().StringVarP(&execCtr, "container", "c", "", "container name")
+
+	// ---- desc ----
+	desc := &cobra.Command{
+		Use: "desc [release] [component]", Aliases: []string{"d"}, GroupID: "kube",
+		Short: "Describe a pod: containers, states, last crash, conditions, events",
+		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			rel, c, err := a.relClient(ctx, relArg(args, 0))
+			if err != nil {
+				return err
+			}
+			pod, err := a.pickPod(ctx, c, rel, relArg(args, 1), false)
+			if err != nil {
+				return err
+			}
+			return describePod(ctx, c, pod)
+		},
+	}
+
+	// ---- ev ----
+	var warnOnly bool
+	var limit int
+	ev := &cobra.Command{
+		Use: "ev [release]", Aliases: []string{"events"}, GroupID: "kube",
+		Short: "Recent events for a release's objects",
+		Args:  cobra.MaximumNArgs(1), ValidArgsFunction: relComp,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			rel, c, err := a.relClient(ctx, relArg(args, 0))
+			if err != nil {
+				return err
+			}
+			opts := metav1.ListOptions{}
+			if warnOnly {
+				opts.FieldSelector = "type=Warning"
+			}
+			l, err := c.CS.CoreV1().Events(c.Namespace).List(ctx, opts)
+			if err != nil {
+				return err
+			}
+			var evs []corev1.Event
+			for _, e := range l.Items {
+				n := e.InvolvedObject.Name
+				if n == rel || strings.HasPrefix(n, rel+"-") {
+					evs = append(evs, e)
+				}
+			}
+			printEvents(evs, limit)
+			return nil
+		},
+	}
+	ev.Flags().BoolVarP(&warnOnly, "warn", "W", false, "warnings only")
+	ev.Flags().IntVar(&limit, "limit", 40, "show the last N events")
+
+	// ---- pf ----
+	var local int
+	pf := &cobra.Command{
+		Use: "pf [release] [port]", Aliases: []string{"port-forward"}, GroupID: "kube",
+		Short: "Port-forward to one of the release's services",
+		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			rel, c, err := a.relClient(ctx, relArg(args, 0))
+			if err != nil {
+				return err
+			}
+			want := 0
+			if p := relArg(args, 1); p != "" {
+				if want, err = strconv.Atoi(p); err != nil {
+					return fmt.Errorf("port %q: %w", p, err)
+				}
+			}
+			return a.portForward(ctx, c, rel, want, local)
+		},
+	}
+	pf.Flags().IntVarP(&local, "local", "l", 0, "local port (default: same as service port)")
+
+	// ---- restart ----
+	restart := &cobra.Command{
+		Use: "restart [release]", GroupID: "kube",
+		Short: "Rollout-restart deployments/statefulsets you pick",
+		Args:  cobra.MaximumNArgs(1), ValidArgsFunction: relComp,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			rel, c, err := a.relClient(ctx, relArg(args, 0))
+			if err != nil {
+				return err
+			}
+			return a.restart(ctx, c, rel)
+		},
+	}
+
+	root.AddCommand(res, pods, logs, execCmd, desc, ev, pf, restart)
+}
+
+// addCustom turns config `commands:` into subcommands (e.g. `reel rails <release>`).
+func (a *app) addCustom(root *cobra.Command) {
+	if len(a.cfg.Commands) == 0 {
+		return
+	}
+	root.AddGroup(&cobra.Group{ID: "custom", Title: "Your commands (config):"})
+	names := make([]string, 0, len(a.cfg.Commands))
+	for n := range a.cfg.Commands {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		cc := a.cfg.Commands[name]
+		short := cc.Description
+		if short == "" {
+			short = "exec " + strings.Join(cc.Command, " ")
+		}
+		var pick bool
+		cmd := &cobra.Command{
+			Use: name + " [release] [-- extra args...]", GroupID: "custom", Short: short,
+			Args: cobra.ArbitraryArgs, ValidArgsFunction: a.completeRelease,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				if len(cc.Command) == 0 {
+					return fmt.Errorf("command %q has no `command:` in config", name)
+				}
+				ctx := cmd.Context()
+				pos, extra := splitDash(cmd, args)
+				rel, c, err := a.relClient(ctx, relArg(pos, 0))
+				if err != nil {
+					return err
+				}
+				var pod *corev1.Pod
+				if pick {
+					pod, err = a.pickPod(ctx, c, rel, cc.Component, true)
+				} else {
+					pod, err = a.firstRunning(ctx, c, rel, cc.Component)
+				}
+				if err != nil {
+					return err
+				}
+				ctr := cc.Container
+				if ctr == "" {
+					if ctr = kube.DefaultContainer(pod); ctr == "" {
+						ctr = pod.Spec.Containers[0].Name
+					}
+				}
+				fmt.Fprintln(os.Stderr, ui.Dim(fmt.Sprintf("🎣 %s → %s/%s (%s)", name, c.Namespace, pod.Name, ctr)))
+				return c.Exec(ctx, pod.Name, ctr, append(append([]string{}, cc.Command...), extra...))
+			},
+		}
+		cmd.Flags().BoolVar(&pick, "pick", false, "pick the pod instead of using the first running one")
+		root.AddCommand(cmd)
+	}
+}
+
+// ---- helpers ----
+
+func (a *app) relClient(ctx context.Context, arg string) (string, *kube.Client, error) {
+	c, err := a.kube()
+	if err != nil {
+		return "", nil, err
+	}
+	rel, err := a.release(ctx, arg)
+	return rel, c, err
+}
+
+func splitDash(cmd *cobra.Command, args []string) ([]string, []string) {
+	if i := cmd.ArgsLenAtDash(); i >= 0 {
+		return args[:i], args[i:]
+	}
+	return args, nil
+}
+
+func (a *app) pickPod(ctx context.Context, c *kube.Client, rel, comp string, runningOnly bool) (*corev1.Pod, error) {
+	ps, err := c.Pods(ctx, a.cfg.SelectorsFor(rel, comp))
+	if err != nil {
+		return nil, err
+	}
+	if runningOnly {
+		var r []corev1.Pod
+		for _, p := range ps {
+			if p.Status.Phase == corev1.PodRunning {
+				r = append(r, p)
+			}
+		}
+		ps = r
+	}
+	if len(ps) == 0 {
+		return nil, fmt.Errorf("no %spods for %q%s", map[bool]string{true: "running ", false: ""}[runningOnly], rel, map[bool]string{true: " component " + comp, false: ""}[comp != ""])
+	}
+	w := 0
+	for _, p := range ps {
+		w = max(w, len(p.Name))
+	}
+	items := make([]string, len(ps))
+	for i := range ps {
+		p := &ps[i]
+		r, t := kube.Ready(p)
+		items[i] = fmt.Sprintf("%-*s  %d/%d  %-18s  %3d restarts  %s", w, p.Name, r, t, kube.Status(p), kube.Restarts(p), ui.Age(p.CreationTimestamp.Time))
+	}
+	i, err := ui.Pick("pod", items, "")
+	if err != nil {
+		return nil, err
+	}
+	return &ps[i], nil
+}
+
+func (a *app) firstRunning(ctx context.Context, c *kube.Client, rel, comp string) (*corev1.Pod, error) {
+	ps, err := c.Pods(ctx, a.cfg.SelectorsFor(rel, comp))
+	if err != nil {
+		return nil, err
+	}
+	for i := range ps {
+		if ps[i].Status.Phase == corev1.PodRunning && ps[i].DeletionTimestamp == nil {
+			return &ps[i], nil
+		}
+	}
+	return nil, fmt.Errorf("no running pod for %q (component %q)", rel, comp)
+}
+
+// pickContainer: explicit > default-container annotation > only one > picker
+// (the container named after the release, i.e. the app, is listed first).
+func pickContainer(p *corev1.Pod, want, rel string) (string, error) {
+	if want != "" {
+		return want, nil
+	}
+	if d := kube.DefaultContainer(p); d != "" {
+		return d, nil
+	}
+	names := make([]string, 0, len(p.Spec.Containers))
+	for _, c := range p.Spec.Containers {
+		if c.Name == rel {
+			names = append([]string{c.Name}, names...)
+		} else {
+			names = append(names, c.Name)
+		}
+	}
+	i, err := ui.Pick("container", names, "")
+	if err != nil {
+		return "", err
+	}
+	return names[i], nil
+}
+
+func printTable(w io.Writer, t *kube.Table, wide, prefix bool) {
+	var cols []int
+	for i, c := range t.Columns {
+		if wide || c.Priority == 0 {
+			cols = append(cols, i)
+		}
+	}
+	rows := make([][]string, 0, len(t.Rows)+1)
+	head := make([]string, len(cols))
+	for j, ci := range cols {
+		head[j] = strings.ToUpper(t.Columns[ci].Name)
+	}
+	if prefix {
+		head[0] = strings.ToUpper(t.Resource.Kind)
+	}
+	rows = append(rows, head)
+	for _, r := range t.Rows {
+		line := make([]string, len(cols))
+		for j, ci := range cols {
+			v := ""
+			if ci < len(r.Cells) {
+				v = fmt.Sprint(r.Cells[ci])
+			}
+			if strings.EqualFold(t.Columns[ci].Name, "status") {
+				v = ui.Status(v)
+			}
+			line[j] = v
+		}
+		rows = append(rows, line)
+	}
+	ui.Table(w, rows)
+}
+
+func streamAll(ctx context.Context, c *kube.Client, ps []corev1.Pod, only string, base corev1.PodLogOptions) error {
+	if len(ps) == 0 {
+		return fmt.Errorf("no pods")
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	out := bufio.NewWriterSize(os.Stdout, 64<<10)
+	flush := func() { mu.Lock(); _ = out.Flush(); mu.Unlock() }
+	defer flush()
+	go func() { // keep follow output snappy
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+				flush()
+			}
+		}
+	}()
+	for _, p := range ps {
+		for _, ct := range p.Spec.Containers {
+			if only != "" && ct.Name != only {
+				continue
+			}
+			opts := base
+			opts.Container = ct.Name
+			prefix := ui.Hashed(p.Name+"/"+ct.Name) + " "
+			wg.Add(1)
+			go func(pod string) {
+				defer wg.Done()
+				rc, err := c.CS.CoreV1().Pods(c.Namespace).GetLogs(pod, &opts).Stream(ctx)
+				if err != nil {
+					mu.Lock()
+					_, _ = fmt.Fprintln(out, prefix+ui.Dim(err.Error()))
+					mu.Unlock()
+					return
+				}
+				defer func() { _ = rc.Close() }()
+				sc := bufio.NewScanner(rc)
+				sc.Buffer(make([]byte, 64<<10), 4<<20)
+				for sc.Scan() {
+					mu.Lock()
+					_, _ = out.WriteString(prefix)
+					_, _ = out.Write(sc.Bytes())
+					_ = out.WriteByte('\n')
+					mu.Unlock()
+				}
+			}(p.Name)
+		}
+	}
+	wg.Wait()
+	return nil
+}
+
+func eventTime(e *corev1.Event) time.Time {
+	switch {
+	case !e.EventTime.IsZero():
+		return e.EventTime.Time
+	case !e.LastTimestamp.IsZero():
+		return e.LastTimestamp.Time
+	case !e.FirstTimestamp.IsZero():
+		return e.FirstTimestamp.Time
+	}
+	return e.CreationTimestamp.Time
+}
+
+func printEvents(evs []corev1.Event, limit int) {
+	sort.Slice(evs, func(i, j int) bool { return eventTime(&evs[i]).Before(eventTime(&evs[j])) })
+	if limit > 0 && len(evs) > limit {
+		evs = evs[len(evs)-limit:]
+	}
+	if len(evs) == 0 {
+		fmt.Println("no events")
+		return
+	}
+	rows := [][]string{{"AGE", "TYPE", "REASON", "OBJECT", "COUNT", "MESSAGE"}}
+	for i := range evs {
+		e := &evs[i]
+		cnt := e.Count
+		if e.Series != nil {
+			cnt = e.Series.Count
+		}
+		rows = append(rows, []string{ui.Age(eventTime(e)), ui.Status(e.Type), e.Reason,
+			strings.ToLower(e.InvolvedObject.Kind) + "/" + e.InvolvedObject.Name, strconv.Itoa(int(max(cnt, 1))),
+			strings.ReplaceAll(strings.TrimSpace(e.Message), "\n", " ")})
+	}
+	ui.Table(os.Stdout, rows)
+}
+
+func describePod(ctx context.Context, c *kube.Client, p *corev1.Pod) error {
+	evCh := make(chan []corev1.Event, 1)
+	go func() {
+		l, err := c.CS.CoreV1().Events(c.Namespace).List(ctx, metav1.ListOptions{FieldSelector: "involvedObject.name=" + p.Name})
+		if err != nil {
+			evCh <- nil
+			return
+		}
+		evCh <- l.Items
+	}()
+
+	r, t := kube.Ready(p)
+	fmt.Printf("%s %s\n", ui.Bold("Pod:"), p.Name)
+	fmt.Printf("%s %s   %s %d/%d   %s %d   %s %s\n", ui.Bold("Status:"), ui.Status(kube.Status(p)),
+		ui.Bold("Ready:"), r, t, ui.Bold("Restarts:"), kube.Restarts(p), ui.Bold("Age:"), ui.Age(p.CreationTimestamp.Time))
+	fmt.Printf("%s %s   %s %s   %s %s\n", ui.Bold("Node:"), p.Spec.NodeName, ui.Bold("IP:"), p.Status.PodIP, ui.Bold("QoS:"), p.Status.QOSClass)
+	if p.Status.Message != "" {
+		fmt.Printf("%s %s\n", ui.Bold("Message:"), p.Status.Message)
+	}
+
+	statuses := map[string]corev1.ContainerStatus{}
+	for _, s := range append(p.Status.InitContainerStatuses, p.Status.ContainerStatuses...) {
+		statuses[s.Name] = s
+	}
+	fmt.Println()
+	rows := [][]string{{"CONTAINER", "READY", "RESTARTS", "STATE", "LAST TERMINATION", "IMAGE", "REQ CPU/MEM", "LIM CPU/MEM"}}
+	add := func(prefix string, cs []corev1.Container) {
+		for _, ct := range cs {
+			s := statuses[ct.Name]
+			state := "-"
+			switch {
+			case s.State.Running != nil:
+				state = ui.Green("running") + " " + ui.Age(s.State.Running.StartedAt.Time)
+			case s.State.Waiting != nil:
+				state = ui.Status(s.State.Waiting.Reason)
+			case s.State.Terminated != nil:
+				state = ui.Status(s.State.Terminated.Reason) + fmt.Sprintf(" (exit %d)", s.State.Terminated.ExitCode)
+			}
+			last := "-"
+			if lt := s.LastTerminationState.Terminated; lt != nil {
+				last = fmt.Sprintf("%s exit %d, %s ago", ui.Status(lt.Reason), lt.ExitCode, ui.Age(lt.FinishedAt.Time))
+			}
+			rq, lm := ct.Resources.Requests, ct.Resources.Limits
+			rows = append(rows, []string{prefix + ct.Name, strconv.FormatBool(s.Ready), strconv.Itoa(int(s.RestartCount)), state, last, ct.Image,
+				rq.Cpu().String() + "/" + rq.Memory().String(), lm.Cpu().String() + "/" + lm.Memory().String()})
+		}
+	}
+	add("init:", p.Spec.InitContainers)
+	add("", p.Spec.Containers)
+	ui.Table(os.Stdout, rows)
+
+	var bad []string
+	for _, cd := range p.Status.Conditions {
+		if cd.Status != corev1.ConditionTrue {
+			bad = append(bad, fmt.Sprintf("%s=%s %s", cd.Type, cd.Status, cd.Message))
+		}
+	}
+	if len(bad) > 0 {
+		fmt.Printf("\n%s\n  %s\n", ui.Bold("Conditions not met:"), strings.Join(bad, "\n  "))
+	}
+	fmt.Printf("\n%s\n", ui.Bold("Events:"))
+	printEvents(<-evCh, 20)
+	return nil
+}
+
+func (a *app) portForward(ctx context.Context, c *kube.Client, rel string, want, local int) error {
+	var svcs []corev1.Service
+	seen := map[types.UID]bool{}
+	for _, s := range a.cfg.SelectorsFor(rel, "") {
+		l, err := c.CS.CoreV1().Services(c.Namespace).List(ctx, metav1.ListOptions{LabelSelector: s})
+		if err != nil {
+			return err
+		}
+		for _, sv := range l.Items {
+			if !seen[sv.UID] && len(sv.Spec.Selector) > 0 {
+				seen[sv.UID] = true
+				svcs = append(svcs, sv)
+			}
+		}
+	}
+	type choice struct {
+		svc  *corev1.Service
+		port corev1.ServicePort
+	}
+	var choices []choice
+	var items []string
+	for i := range svcs {
+		for _, p := range svcs[i].Spec.Ports {
+			if want != 0 && int(p.Port) != want {
+				continue
+			}
+			choices = append(choices, choice{&svcs[i], p})
+			items = append(items, fmt.Sprintf("%s  %d/%s %s", svcs[i].Name, p.Port, p.Protocol, p.Name))
+		}
+	}
+	if len(choices) == 0 {
+		return fmt.Errorf("no service ports for %q", rel)
+	}
+	i, err := ui.Pick("service port", items, "")
+	if err != nil {
+		return err
+	}
+	ch := choices[i]
+
+	pl, err := c.CS.CoreV1().Pods(c.Namespace).List(ctx, metav1.ListOptions{LabelSelector: labels.SelectorFromSet(ch.svc.Spec.Selector).String()})
+	if err != nil {
+		return err
+	}
+	var pod *corev1.Pod
+	for i := range pl.Items {
+		if r, t := kube.Ready(&pl.Items[i]); pl.Items[i].Status.Phase == corev1.PodRunning && r == t {
+			pod = &pl.Items[i]
+			break
+		}
+	}
+	if pod == nil {
+		return fmt.Errorf("no ready pod behind service %s", ch.svc.Name)
+	}
+	target := ch.port.TargetPort.IntValue()
+	if name := ch.port.TargetPort.StrVal; name != "" {
+		for _, ct := range pod.Spec.Containers {
+			for _, cp := range ct.Ports {
+				if cp.Name == name {
+					target = int(cp.ContainerPort)
+				}
+			}
+		}
+	}
+	if target == 0 {
+		target = int(ch.port.Port)
+	}
+	if local == 0 {
+		local = int(ch.port.Port)
+	}
+	fmt.Fprintln(os.Stderr, ui.Cyan(fmt.Sprintf("🎣 localhost:%d → svc/%s:%d (pod %s:%d)  Ctrl-C to stop", local, ch.svc.Name, ch.port.Port, pod.Name, target)))
+	return c.PortForward(pod.Name, local, target)
+}
+
+func (a *app) restart(ctx context.Context, c *kube.Client, rel string) error {
+	type target struct{ kind, name string }
+	var ts []target
+	seen := map[string]bool{}
+	for _, s := range a.cfg.SelectorsFor(rel, "") {
+		dl, err := c.CS.AppsV1().Deployments(c.Namespace).List(ctx, metav1.ListOptions{LabelSelector: s})
+		if err != nil {
+			return err
+		}
+		sl, err := c.CS.AppsV1().StatefulSets(c.Namespace).List(ctx, metav1.ListOptions{LabelSelector: s})
+		if err != nil {
+			return err
+		}
+		for _, d := range dl.Items {
+			if !seen["deploy/"+d.Name] {
+				seen["deploy/"+d.Name] = true
+				ts = append(ts, target{"deploy", d.Name})
+			}
+		}
+		for _, d := range sl.Items {
+			if !seen["sts/"+d.Name] {
+				seen["sts/"+d.Name] = true
+				ts = append(ts, target{"sts", d.Name})
+			}
+		}
+	}
+	items := make([]string, len(ts))
+	for i, t := range ts {
+		items[i] = t.kind + "/" + t.name
+	}
+	idx, err := ui.PickMulti("restart", items)
+	if err != nil {
+		return err
+	}
+	for _, i := range idx {
+		fmt.Println("  " + items[i])
+	}
+	if !ui.Confirm(fmt.Sprintf("Restart %d workload(s) in %s/%s?", len(idx), c.Context, c.Namespace)) {
+		return ui.ErrAborted
+	}
+	patch := []byte(fmt.Sprintf(`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":%q}}}}}`, time.Now().Format(time.RFC3339)))
+	for _, i := range idx {
+		t := ts[i]
+		var err error
+		if t.kind == "deploy" {
+			_, err = c.CS.AppsV1().Deployments(c.Namespace).Patch(ctx, t.name, types.StrategicMergePatchType, patch, metav1.PatchOptions{})
+		} else {
+			_, err = c.CS.AppsV1().StatefulSets(c.Namespace).Patch(ctx, t.name, types.StrategicMergePatchType, patch, metav1.PatchOptions{})
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", items[i], err)
+		}
+		fmt.Println(ui.Green("✓ restarted ") + items[i])
+	}
+	return nil
+}
