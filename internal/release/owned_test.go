@@ -72,3 +72,23 @@ func TestOwned(t *testing.T) {
 		}
 	}
 }
+
+func TestRoot(t *testing.T) {
+	o := NewOwned(&Release{Manifest: manifest})
+	cases := []struct {
+		kind, name string
+		labels     map[string]string
+		owners     []metav1.OwnerReference
+		want       string
+	}{
+		{"deployment", "web", nil, nil, "web"},
+		{"pod", "web-5f9-x", map[string]string{"pod-template-hash": "5f9"}, owner("ReplicaSet", "web-5f9"), "web"},
+		{"pod", "nightly-29944020-x1", nil, owner("Job", "nightly-29944020"), "nightly"},
+		{"persistentvolumeclaim", "data-db-1", nil, nil, "db"},
+	}
+	for _, c := range cases {
+		if got, ok := o.Root(c.kind, c.name, c.labels, c.owners); !ok || got != c.want {
+			t.Errorf("Root(%s/%s) = %q,%v want %q", c.kind, c.name, got, ok, c.want)
+		}
+	}
+}

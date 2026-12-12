@@ -8,9 +8,10 @@ import (
 	"hash/fnv"
 	"io"
 	"os"
+	"regexp"
 	"strings"
-	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 	"k8s.io/apimachinery/pkg/util/duration"
@@ -25,12 +26,70 @@ func paint(code, s string) string {
 	return "\x1b[" + code + "m" + s + "\x1b[0m"
 }
 
-func Bold(s string) string   { return paint("1", s) }
-func Dim(s string) string    { return paint("2", s) }
-func Cyan(s string) string   { return paint("36", s) }
-func Green(s string) string  { return paint("32", s) }
-func Yellow(s string) string { return paint("33", s) }
-func Red(s string) string    { return paint("31", s) }
+func Bold(s string) string    { return paint("1", s) }
+func Dim(s string) string     { return paint("2", s) }
+func Cyan(s string) string    { return paint("36", s) }
+func Green(s string) string   { return paint("32", s) }
+func Yellow(s string) string  { return paint("33", s) }
+func Red(s string) string     { return paint("31", s) }
+func Magenta(s string) string { return paint("35", s) }
+func Blue(s string) string    { return paint("34", s) }
+
+var ansiRe = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+
+// Strip removes ANSI color codes.
+func Strip(s string) string { return ansiRe.ReplaceAllString(s, "") }
+
+// Pad right-pads a (possibly colored) string to a visible width.
+func Pad(colored, plain string, w int) string {
+	if n := utf8.RuneCountInString(plain); n < w {
+		return colored + strings.Repeat(" ", w-n)
+	}
+	return colored
+}
+
+// Ready colors "ready/total": green when all ready, yellow/red otherwise.
+func Ready(r, t int) string {
+	s := fmt.Sprintf("%d/%d", r, t)
+	switch {
+	case t > 0 && r == t:
+		return Green(s)
+	case r == 0 && t > 0:
+		return Red(s)
+	}
+	return Yellow(s)
+}
+
+// ReadyCell colors a server-rendered "1/2" READY cell.
+func ReadyCell(s string) string {
+	var r, t int
+	if n, _ := fmt.Sscanf(s, "%d/%d", &r, &t); n == 2 {
+		if r == t {
+			return Green(s)
+		}
+		if r == 0 {
+			return Red(s)
+		}
+		return Yellow(s)
+	}
+	return s
+}
+
+// Restarts highlights non-zero restart counts.
+func Restarts(s string, n int32) string {
+	if n > 0 {
+		return Yellow(s)
+	}
+	return Dim(s)
+}
+
+// RestartsCell colors a server-rendered RESTARTS cell ("0", "3 (5m ago)").
+func RestartsCell(s string) string {
+	if strings.HasPrefix(s, "0") || s == "" {
+		return Dim(s)
+	}
+	return Yellow(s)
+}
 
 var palette = []string{"31", "32", "33", "34", "35", "36", "91", "92", "93", "94", "95", "96"}
 
@@ -44,8 +103,10 @@ func Hashed(s string) string {
 // Status colors common k8s/helm states.
 func Status(s string) string {
 	switch strings.ToLower(s) {
-	case "running", "deployed", "succeeded", "completed", "active", "normal":
+	case "running", "deployed", "succeeded", "active", "bound", "true":
 		return Green(s)
+	case "completed", "normal", "superseded":
+		return Dim(s)
 	case "pending", "pending-install", "pending-upgrade", "pending-rollback", "containercreating", "podinitializing", "terminating", "uninstalling":
 		return Yellow(s)
 	case "failed", "error", "crashloopbackoff", "imagepullbackoff", "errimagepull", "oomkilled", "warning", "evicted":
@@ -61,17 +122,36 @@ func Age(t time.Time) string {
 	return duration.HumanDuration(time.Since(t))
 }
 
-// Table writes aligned columns; the first row is the header.
+// Table writes aligned columns (3-space gutter); the first row is the header.
+// Widths use visible characters, so colored cells line up.
 func Table(w io.Writer, rows [][]string) {
-	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
+	var widths []int
+	vis := make([][]int, len(rows))
 	for i, r := range rows {
-		line := strings.Join(r, "\t")
-		if i == 0 {
-			line = Bold(line)
+		vis[i] = make([]int, len(r))
+		for j, c := range r {
+			n := utf8.RuneCountInString(Strip(c))
+			vis[i][j] = n
+			if j >= len(widths) {
+				widths = append(widths, 0)
+			}
+			widths[j] = max(widths[j], n)
 		}
-		_, _ = fmt.Fprintln(tw, line)
 	}
-	_ = tw.Flush()
+	var b strings.Builder
+	for i, r := range rows {
+		for j, c := range r {
+			if i == 0 {
+				c = Bold(c)
+			}
+			b.WriteString(c)
+			if j < len(r)-1 {
+				b.WriteString(strings.Repeat(" ", widths[j]-vis[i][j]+3))
+			}
+		}
+		b.WriteByte('\n')
+	}
+	_, _ = io.WriteString(w, b.String())
 }
 
 var ErrAborted = errors.New("aborted")

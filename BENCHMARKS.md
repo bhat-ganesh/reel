@@ -9,7 +9,7 @@ brew install hyperfine
 CONTEXT=my-ctx NAMESPACE=my-ns RELEASE=my-release ./scripts/bench.sh > bench.md
 ```
 
-## Results (reel v0.1.2, Dec 2026)
+## Results (reel v0.1.2, Dec 2026; `res` is now `rel`)
 
 Cluster namespace with **481 releases**, release `<release>`, 5 runs each (after 1 warmup), via [hyperfine](https://github.com/sharkdp/hyperfine).
 
@@ -24,8 +24,8 @@ Cluster namespace with **481 releases**, release `<release>`, 5 runs each (after
 
 | command | mean | ± | peak RAM | vs reel |
 |---|---:|---:|---:|---:|
-| `reel res <release>` | 454 ms | 97 | 52 MB | 1× |
-| `env REEL_NO_TOKEN_CACHE=1 reel res <release>` | 1108 ms | 427 | 72 MB | 2.4× |
+| `reel rel <release>` | 454 ms | 97 | 52 MB | 1× |
+| `env REEL_NO_TOKEN_CACHE=1 reel rel <release>` | 1108 ms | 427 | 72 MB | 2.4× |
 | `kubectl get all,ingress,configmap,secret,pvc,serviceaccount,pdb,hpa -l app.kubernetes.io/instance=<release>` | 2145 ms | 370 | 72 MB | 4.7× |
 | `helm get manifest <release> \| kubectl get -f -` | 5167 ms | 451 | 72 MB | 11.4× |
 

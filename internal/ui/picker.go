@@ -128,7 +128,7 @@ func (p *picker) filter() {
 	type hit struct{ i, score int }
 	var hits []hit
 	for i, it := range p.items {
-		if s, ok := score(strings.ToLower(it), q); ok {
+		if s, ok := score(strings.ToLower(Strip(it)), q); ok {
 			hits = append(hits, hit{i, s})
 		}
 	}
@@ -186,9 +186,13 @@ func (p *picker) render() {
 		if p.marked[i] {
 			mark = paintAlways("32", "• ")
 		}
-		line := truncate(p.items[i], p.width-4)
+		line := p.items[i]
+		plain := Strip(line)
+		if utf8.RuneCountInString(plain) > p.width-4 {
+			line = truncate(plain, p.width-4)
+		}
 		if row == p.cursor {
-			line = paintAlways("7", "▶ "+line)
+			line = paintAlways("7", "▶ "+truncate(plain, p.width-4))
 		} else {
 			line = "  " + line
 		}

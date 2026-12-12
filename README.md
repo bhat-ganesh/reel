@@ -15,7 +15,7 @@ You're on a shared cluster. The namespace has **500 Helm releases** in it. You o
 `reel` doesn't care about the other 499 releases. You give it **one release** and it fetches exactly that release's stuff: resources, pods, logs, a shell, values, history, rollback. It does that as fast as the API server can answer.
 
 ```console
-$ reel res my-app            # everything my-app owns, in ~0.3s
+$ reel rel my-app            # my-app's pods, svc, deploy, routes… in ~0.3s
 $ reel logs my-app web -a    # tail every web pod at once
 $ reel rails my-app          # your own shortcuts, from config 🚂
 $ reel roll my-app           # pick a revision, confirm, rolled back ⏪
@@ -62,38 +62,46 @@ source <(reel completion zsh)    # or bash / fish
 - **nothing:** opens a fuzzy picker 🔍
 - **`.`:** fuzzy-matches your **current git branch**. Handy for review apps: `cd my-repo && reel logs .`
 
-`[component]` narrows things down to pods with that component label, e.g. `web` or `worker`.
+`[part]` picks a part of an umbrella release: `reel logs my-app worker` → `my-app-worker`. It also works with the part's full name or its component label (`web`).
 
 ### 🎯 Exact by default
 
-reel shows what the release **actually owns**: the objects in its Helm manifest (and hooks), plus what those create (ReplicaSets, Pods, cronjob Jobs, StatefulSet PVCs).
-
-Label selectors alone over-match. Leftovers from old revisions and other releases that reuse the same label values look identical. Want those too? Add **`-e` / `--everything`**, which adds anything carrying the release's labels on top.
+`reel logs my-app` means **the thing called `my-app`**: `deploy/my-app` and its pods. You don't get 30 cronjobs, a worker and a sidecar chart just because they live in the same umbrella release.
 
 ```console
-$ reel res my-app        # exactly what the release owns
-$ reel res -e my-app     # …plus labelled leftovers 🧹
+$ reel rel my-app            # what's named my-app (+ its pods, ReplicaSets…)
+$ reel rel my-app worker     # the my-app-worker part
+$ reel rel -e my-app         # the WHOLE release, plus labelled leftovers 🧹
 ```
+
+reel tells you what else is there:
+```
+➕ also in this release: worker, scheduler, nightly-report, redis +4 more
+```
+
+Under the hood, ownership comes from the release's own **Helm manifest** plus owner references (pod → ReplicaSet → Deployment, Job → CronJob, PVC → StatefulSet), not from labels alone. Labels over-match: leftovers from old revisions look identical. If a chart doesn't name anything after the release, you get the whole release and a note saying so.
 
 ### 🗺️ Which cluster / namespace?
 
 On any command, use `-C <context>` and `-n <namespace>`:
 ```console
-$ reel res -C prod-cluster -n payments api
+$ reel rel -C prod-cluster -n payments api
 ```
-Without flags, reel uses **whatever kubectx / kubens are set to**. Precedence: flags → `REEL_CONTEXT`/`REEL_NAMESPACE` → config → kubeconfig. Every `res`/`pods` run prints a little `📍 context › namespace › release` line so you always know where you are.
+Without flags, reel uses your **kubeconfig's current context and namespace**, however you set them. Precedence: flags → `REEL_CONTEXT`/`REEL_NAMESPACE` → config → kubeconfig. Every `rel`/`pods` run prints a little `📍 context › namespace › release` line so you always know where you are.
+
+Output is colorized 🌈 when you're in a terminal: statuses, READY counts, restarts, ages. Piped output is plain, and `NO_COLOR=1` turns color off.
 
 ### 🐳 Kubernetes
 | command | what it does |
 |---|---|
-| `reel res [rel]` | everything the release owns: pods, svc, deploys, jobs, ingresses, HTTPRoutes, secrets… (`-o` for wide) |
-| `reel pods [rel] [comp]` | its pods, wide. `-w` refreshes them live 👀 |
-| `reel logs [rel] [comp]` | pick a pod and follow it. `-a` streams **all** pods with colored prefixes, `-p` shows the previous crash 💥, plus `--since 10m` and `--tail N` |
-| `reel exec [rel] [comp] [-- cmd]` | open a shell (bash if it's there), or run a command |
-| `reel desc [rel] [comp]` | a pod's containers, states, last termination, resources and events |
+| `reel rel [rel] [part]` | the release's resources: pods, svc, deploys, jobs, ingresses, HTTPRoutes, secrets… (`-o` adds wide columns + idle ReplicaSets) |
+| `reel pods [rel] [part]` | its pods, wide. `-w` refreshes them live 👀 |
+| `reel logs [rel] [part]` | pick a pod and follow it. `-a` streams **all** pods with colored prefixes, `-p` shows the previous crash 💥, plus `--since 10m` and `--tail N` |
+| `reel exec [rel] [part] [-- cmd]` | open a shell (bash if it's there), or run a command |
+| `reel desc [rel] [part]` | a pod's containers, states, last termination, resources and events |
 | `reel ev [rel]` | recent events for the release's objects (`-W` for warnings only) |
 | `reel pf [rel] [port]` | port-forward to one of its services 🔌 (`-l` sets the local port) |
-| `reel restart [rel]` | rollout-restart the deployments/statefulsets you pick (TAB marks several) 🔄 |
+| `reel restart [rel] [part]` | rollout-restart the deployments/statefulsets you pick (TAB marks several) 🔄 |
 
 ### ⛵ Helm
 | command | what it does |
@@ -113,11 +121,11 @@ Rollback and uninstall run through the official Helm SDK, so hooks, waits and ne
 `~/.config/reel/config.yaml` (or `$REEL_CONFIG`). You can skip it entirely. Here's the handy stuff:
 
 ```yaml
-# context: my-review-cluster   # only if you want to pin one instead of following kubectx
+# context: my-review-cluster   # only to pin one instead of using kubeconfig's current
 
-componentLabel: component      # what [component] matches on
+componentLabel: component      # label that [part] also matches
 
-resources:                     # extra CRDs for `reel res`
+resources:                     # extra CRDs for `reel rel`
   - gateway.envoyproxy.io/v1alpha1/backendtrafficpolicies
 
 commands:                      # → `reel rails my-app`  🚂

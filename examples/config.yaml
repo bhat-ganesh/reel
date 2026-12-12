@@ -1,6 +1,6 @@
 # ~/.config/reel/config.yaml  (or $REEL_CONFIG). Every key is optional.
 
-# Pin a cluster/namespace instead of following kubectx/kubens.
+# Pin a cluster/namespace instead of using your kubeconfig's current ones.
 # (Precedence: --context/-n flags > REEL_CONTEXT/REEL_NAMESPACE > this file > kubeconfig.)
 context: my-review-cluster
 namespace: review
@@ -11,10 +11,10 @@ selectors:
   - app.kubernetes.io/instance={release}
   - release={release}
 
-# Label used by the optional [component] argument (`reel logs my-app web`).
+# Label the optional [part] argument also matches (`reel logs my-app web`).
 componentLabel: app.kubernetes.io/component
 
-# Extra types for `reel res` (group/version/resource; core = v1/<resource>).
+# Extra types for `reel rel` (group/version/resource; core = v1/<resource>).
 # Types the cluster doesn't have are skipped silently.
 resources:
   - gateway.envoyproxy.io/v1alpha1/backendtrafficpolicies

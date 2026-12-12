@@ -44,8 +44,8 @@ bench "List releases" \
   "$H list --max 0"
 
 bench "Everything in one release" \
-  "$R res $RELEASE" \
-  "env REEL_NO_TOKEN_CACHE=1 $R res $RELEASE" \
+  "$R rel $RELEASE" \
+  "env REEL_NO_TOKEN_CACHE=1 $R rel $RELEASE" \
   "$K get $TYPES -l $SELECTOR=$RELEASE" \
   "sh -c '$H get manifest $RELEASE | $K get -f - '"
 

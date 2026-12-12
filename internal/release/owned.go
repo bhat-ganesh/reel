@@ -21,8 +21,10 @@ import (
 // reuse the same label values look identical.
 type Owned struct {
 	objs        map[string]map[string]bool // lowercase kind -> names
-	pvcPrefixes []string                   // "<claimTemplate>-<statefulset>-"
+	pvcPrefixes []pvcPrefix
 }
+
+type pvcPrefix struct{ prefix, sts string } // "<claimTemplate>-<statefulset>-"
 
 type manifestDoc struct {
 	Kind     string `json:"kind"`
@@ -65,7 +67,7 @@ func (o *Owned) add(d manifestDoc) {
 	o.objs[k][d.Metadata.Name] = true
 	if k == "statefulset" {
 		for _, t := range d.Spec.VolumeClaimTemplates {
-			o.pvcPrefixes = append(o.pvcPrefixes, t.Metadata.Name+"-"+d.Metadata.Name+"-")
+			o.pvcPrefixes = append(o.pvcPrefixes, pvcPrefix{t.Metadata.Name + "-" + d.Metadata.Name + "-", d.Metadata.Name})
 		}
 	}
 }
@@ -101,33 +103,43 @@ func (o *Owned) Names(kind string) map[string]bool { return o.objs[kind] }
 
 // Has reports whether an object (lowercase kind) belongs to the release.
 func (o *Owned) Has(kind, name string, labels map[string]string, owners []metav1.OwnerReference) bool {
+	_, ok := o.Root(kind, name, labels, owners)
+	return ok
+}
+
+// Root returns the name of the manifest object an object belongs to: itself, or
+// the controller that created it (pod -> rs -> deployment, pod -> job -> cronjob,
+// pvc -> statefulset).
+func (o *Owned) Root(kind, name string, labels map[string]string, owners []metav1.OwnerReference) (string, bool) {
 	if o.objs[kind][name] {
-		return true
+		return name, true
 	}
 	for _, ref := range owners {
 		rk := strings.ToLower(ref.Kind)
-		if o.objs[rk][ref.Name] {
-			return true // e.g. pod of a StatefulSet, Job of a CronJob, RS of a Deployment
-		}
 		switch rk {
 		case "replicaset": // pod -> rs "<deploy>-<pod-template-hash>" -> deployment
-			if h := labels["pod-template-hash"]; h != "" && o.objs["deployment"][strings.TrimSuffix(ref.Name, "-"+h)] {
-				return true
+			if h := labels["pod-template-hash"]; h != "" {
+				if d := strings.TrimSuffix(ref.Name, "-"+h); o.objs["deployment"][d] {
+					return d, true
+				}
 			}
 		case "job": // pod -> job "<cronjob>-<schedule-ts>" -> cronjob
 			if i := strings.LastIndexByte(ref.Name, '-'); i > 0 && isDigits(ref.Name[i+1:]) && o.objs["cronjob"][ref.Name[:i]] {
-				return true
+				return ref.Name[:i], true
 			}
+		}
+		if o.objs[rk][ref.Name] {
+			return ref.Name, true // pod of a StatefulSet/Job, Job of a CronJob, RS of a Deployment
 		}
 	}
 	if kind == "persistentvolumeclaim" {
 		for _, p := range o.pvcPrefixes {
-			if strings.HasPrefix(name, p) {
-				return true
+			if strings.HasPrefix(name, p.prefix) {
+				return p.sts, true
 			}
 		}
 	}
-	return false
+	return "", false
 }
 
 func isDigits(s string) bool {

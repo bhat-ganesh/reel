@@ -42,7 +42,7 @@ func singular(s string) string {
 	return strings.TrimSuffix(s, "s")
 }
 
-// DefaultResources is what `reel res` shows, in kubectl-ish order.
+// DefaultResources is what `reel rel` shows, in kubectl-ish order.
 var DefaultResources = []Resource{
 	{"", "v1", "pods", "pod", "pod"},
 	{"", "v1", "services", "svc", "service"},

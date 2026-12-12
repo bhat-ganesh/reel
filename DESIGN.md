@@ -11,7 +11,7 @@ out of each request.
 
 ## Shape
 
-One static Go binary built on cobra: `reel <verb> [release] [component]`.
+One static Go binary built on cobra: `reel <verb> [release] [part]`.
 
 ```
 main.go
@@ -52,15 +52,17 @@ same `client-go` that kubectl uses.
 
 1. **Label queries:** every configured selector (`app.kubernetes.io/instance=`, `release=`, …), for every resource type, all in parallel, merged by UID.
 2. **The manifest,** fetched at the same time. One `LIST` of `owner=helm,status=deployed,name=<rel>` returns the deployed revision, so no extra round trip is needed. Hook manifests and `*List` items count too.
-3. **Exact filter (the default).** Keep an object if it's in the manifest, or if its owner chain leads there:
+3. **Root resolution.** Every object maps to the manifest object it belongs to: itself, or its controller.
    - Pod → ReplicaSet `<deploy>-<pod-template-hash>` → Deployment
    - Pod → Job `<cronjob>-<digits>` → CronJob
    - Pod / Job / ReplicaSet → a manifest owner
-   - PVC named `<claimTemplate>-<sts>-<n>`
-   Leftovers from old revisions and other releases that reuse the labels drop out.
-4. **Unlabelled manifest objects** (e.g. CronJobs inside a `CronJobList`) are fetched by `metadata.name`, in parallel.
+   - PVC named `<claimTemplate>-<sts>-<n>` → StatefulSet
 
-`-e/--everything` skips step 3, so you get the union of labels and manifest. If the name isn't a Helm release, reel falls back to labels and says so.
+   Objects that map to nothing are leftovers.
+4. **Unlabelled manifest objects** (e.g. CronJobs inside a `CronJobList`) are fetched by `metadata.name`, in parallel.
+5. **Pick the target.** Default: root named exactly `<release>`. With `[part]`: root `<release>-<part>`, or root `<part>`, or component label `<part>`. Hidden roots are listed as "also in this release". If nothing is named `<release>`, show the whole release.
+
+`-e/--everything` keeps the whole release plus labelled leftovers. Old ReplicaSets scaled to 0 are hidden unless you pass `-o` or `-e`. If the name isn't a Helm release, reel falls back to labels and says so.
 
 Release argument: a name, `.` (the current git branch slug, trimmed down to
 the longest prefix that matches a release, since names are often truncated),
@@ -70,7 +72,7 @@ no terminal it fails and lists the options, so scripts work.
 ## Target cluster
 
 `-C/--context` and `-n` on any command > `REEL_CONTEXT`/`REEL_NAMESPACE` > config >
-kubeconfig's current context and namespace. By default reel follows kubectx/kubens.
+kubeconfig's current context and namespace, however they were set.
 
 ## Trade-offs / later
 

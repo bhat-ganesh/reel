@@ -44,7 +44,7 @@ func (a *app) addHelm(root *cobra.Command) {
 				if f != "" && !strings.Contains(strings.ToLower(r.Name), f) {
 					continue
 				}
-				row := []string{r.Name, strconv.Itoa(r.Revision), ui.Status(r.Status), ui.Age(r.Updated)}
+				row := []string{ui.Bold(r.Name), ui.Dim(strconv.Itoa(r.Revision)), ui.Status(r.Status), ui.Dim(ui.Age(r.Updated))}
 				if allNS {
 					row = append([]string{r.Namespace}, row...)
 				}
@@ -256,8 +256,8 @@ func (a *app) addHelm(root *cobra.Command) {
 func historyRows(h []*release.Release) [][]string {
 	rows := [][]string{{"REV", "UPDATED", "STATUS", "CHART", "APP", "DESCRIPTION"}}
 	for _, r := range h {
-		rows = append(rows, []string{strconv.Itoa(r.Version), r.Info.LastDeployed.Local().Format("2006-01-02 15:04"),
-			ui.Status(r.Info.Status), r.Chart.Metadata.Name + "-" + r.Chart.Metadata.Version, r.Chart.Metadata.AppVersion, r.Info.Description})
+		rows = append(rows, []string{ui.Bold(strconv.Itoa(r.Version)), ui.Dim(r.Info.LastDeployed.Local().Format("2006-01-02 15:04")),
+			ui.Status(r.Info.Status), r.Chart.Metadata.Name + "-" + r.Chart.Metadata.Version, ui.Cyan(r.Chart.Metadata.AppVersion), r.Info.Description})
 	}
 	return rows
 }

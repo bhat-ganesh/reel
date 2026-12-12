@@ -22,7 +22,7 @@ type Command struct {
 }
 
 type Config struct {
-	// Context / Namespace override the kubeconfig's current ones (kubectx/kubens).
+	// Context / Namespace override the kubeconfig's current context and namespace.
 	Context   string `json:"context"`
 	Namespace string `json:"namespace"`
 
@@ -34,7 +34,7 @@ type Config struct {
 	// ComponentLabel is the label used by the optional [component] argument.
 	ComponentLabel string `json:"componentLabel"`
 
-	// Resources are extra types for `reel res`, as group/version/resource
+	// Resources are extra types for `reel rel`, as group/version/resource
 	// (core types: v1/<resource>). Types missing from the cluster are skipped.
 	Resources []string `json:"resources"`
 

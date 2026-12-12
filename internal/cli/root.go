@@ -42,14 +42,16 @@ func Execute(version string) int {
 		Long: `🎣 reel works on one Helm release at a time, fast, even in huge namespaces.
 
 <release> can be a name, "." (fuzzy-match your current git branch), or omitted
-for a fuzzy picker. [component] narrows to pods with that component label.
+for a fuzzy picker.
 
-Objects are matched exactly: what the release's Helm manifest defines, plus what
-those create (ReplicaSets, Pods, Jobs, PVCs). Use -e for anything carrying the
-release's labels (leftovers from old revisions, other releases reusing labels).
+By default you get what's NAMED like the release (e.g. deploy/api and its pods),
+not every part of an umbrella chart. Pick another part with [part]
+("reel logs api worker" → api-worker, or a component label), or -e for the
+whole release plus anything carrying its labels.
 
 Cluster/namespace: -C/--context and -n on any command; otherwise
-$REEL_CONTEXT/$REEL_NAMESPACE, then config, then your current kubectx/kubens.`,
+$REEL_CONTEXT/$REEL_NAMESPACE, then config, then your kubeconfig's current
+context and namespace.`,
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -57,9 +59,9 @@ $REEL_CONTEXT/$REEL_NAMESPACE, then config, then your current kubectx/kubens.`,
 			HiddenDefaultCmd: true,
 		},
 	}
-	root.PersistentFlags().StringVarP(&a.context, "context", "C", firstNonEmpty(os.Getenv("REEL_CONTEXT"), cfg.Context), "kube context / cluster (default: current, as set by kubectx)")
-	root.PersistentFlags().StringVarP(&a.namespace, "namespace", "n", firstNonEmpty(os.Getenv("REEL_NAMESPACE"), cfg.Namespace), "namespace (default: current, as set by kubens)")
-	root.PersistentFlags().BoolVarP(&a.everything, "everything", "e", false, "match everything with the release's labels, not just what its manifest owns")
+	root.PersistentFlags().StringVarP(&a.context, "context", "C", firstNonEmpty(os.Getenv("REEL_CONTEXT"), cfg.Context), "kube context (default: your kubeconfig's current context)")
+	root.PersistentFlags().StringVarP(&a.namespace, "namespace", "n", firstNonEmpty(os.Getenv("REEL_NAMESPACE"), cfg.Namespace), "namespace (default: the current context's namespace)")
+	root.PersistentFlags().BoolVarP(&a.everything, "everything", "e", false, "the whole release (all parts) plus anything carrying its labels")
 
 	root.AddGroup(&cobra.Group{ID: "kube", Title: "Kubernetes:"}, &cobra.Group{ID: "helm", Title: "Helm:"})
 	a.addKube(root)
