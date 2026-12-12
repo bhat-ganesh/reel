@@ -10,9 +10,9 @@
 
 <br>
 
-[![reel in action: helm list vs reel ls, the scaling chart, rel, and colorful logs](docs/demo.gif)](docs/reel-demo.mp4)
+![reel in action: helm list vs reel ls, the scaling chart, rel, and colorful logs](docs/demo.gif)
 
-<sub>▶️ 22-second teaser · [watch the full 70-second film, with music](docs/reel-demo.mp4) · it runs on a throwaway local cluster with invented releases</sub>
+<sub>🎬 22-second teaser · [download the full 70-second film, with music](https://github.com/bhat-ganesh/reel/raw/main/docs/reel-demo.mp4) (MP4, 5 MB) · everything runs on a throwaway local cluster with invented releases</sub>
 
 </div>
 
