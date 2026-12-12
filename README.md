@@ -10,7 +10,11 @@
 
 </div>
 
-You're on a shared cluster. The namespace has **500 Helm releases** in it. You open k9s and go make coffee ☕. You come back and it's still loading. Headlamp is thinking about it too. 🐌
+You're on a shared cluster. The namespace has **500 Helm releases** in it.
+
+You type `helm list` and wait... and wait... 5 seconds later it's done, after decoding every release in the namespace and eating 1.3 GB of RAM. 🫠 You just want one app's pods, so you try `kubectl get all -l app.kubernetes.io/instance=my-app`. Half the release is missing, because the sub-charts use a different label. So you run it again with `release=my-app`. Then once more for the CronJobs, which have no labels at all. 🤦
+
+So you give up and open k9s, and go make coffee ☕. You come back and it's still loading. Headlamp is thinking about it too. 🐌
 
 `reel` doesn't care about the other 499 releases. You give it **one release** and it fetches exactly that release's stuff: resources, pods, logs, a shell, values, history, rollback. It does that as fast as the API server can answer.
 
