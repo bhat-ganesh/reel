@@ -108,7 +108,7 @@ Every command has a short alias, shown after the `·` and in `reel help`: `reel 
 |---|---|
 | `reel rel [rel] [part]` · `r` | the release's resources: pods, svc, deploys, jobs, ingresses, HTTPRoutes, secrets… (`-o` adds wide columns + idle ReplicaSets) |
 | `reel pods [rel] [part]` · `p` | its pods, wide. `-w` refreshes them live 👀 |
-| `reel logs [rel] [part]` · `l` | pick a pod and follow it. `-a` streams **all** pods with colored prefixes, `-g` searches 🔎, `-p` shows the previous crash 💥, plus `--since 10m` and `--tail N` |
+| `reel logs [rel] [part]` · `l` | pick a pod and follow it. `-a` streams **all** pods with colored prefixes, `-p` shows the previous crash 💥, plus `--since 10m` and `--tail N` |
 | `reel exec [rel] [part] [-- cmd]` · `x` | open a shell (bash if it's there), or run a command |
 | `reel desc [rel] [part]` · `d` | a compact pod summary: containers, states, last crash, resources, events. `-e` gives the full `kubectl describe` 🔍 |
 | `reel ev [rel]` · `e` | recent events for the release's objects (`-W` for warnings only) |
@@ -128,19 +128,6 @@ Every command has a short alias, shown after the `·` and in `reel help`: `reel 
 | `reel del [rel]` | uninstall. You have to **type the release name** to confirm 🧨 |
 
 Rollback and uninstall run through the official Helm SDK, so hooks, waits and new revisions behave exactly like `helm` does.
-
-### 🔎 Searching logs
-
-```console
-$ reel logs my-app -a -g error                    # live, only lines with error / ERROR / Error
-$ reel logs my-app worker -a -g 'timeout|refused' --since 1h --no-follow   # last hour, then exit
-$ reel logs my-app -a -g healthcheck --invert     # everything except the noise
-```
-
-- `-g` is a regexp and **smart-case**: all lowercase matches any case, any uppercase letter makes it exact.
-- Matches are highlighted and the log colors stay. It works with `-a`, `--since`, `--tail` and `-p`.
-- Following with nothing matching yet is silent, just like `grep`, so reel prints a `🔎 following…` line to show it's alive.
-- **Why not `| grep`?** It works, but it's case-sensitive (levels are usually `ERROR`) and every tool drops color when its output is piped. To keep color through a pipe, force it: `reel logs my-app -a --color=always | less -R`.
 
 ## 🛠️ Config (optional)
 
@@ -166,6 +153,8 @@ Every option is in [`examples/config.yaml`](examples/config.yaml).
 ## 🤔 FAQ
 
 **Is this a k9s replacement?** For "I care about one release", yes. For "show me the whole cluster", no. That's exactly the job reel skips on purpose 🙃
+
+**How do I search the logs?** Pipe to grep: `reel logs my-app -a | grep -i error` (log levels are usually uppercase, hence `-i`). Piped output is plain; if you want color through a pipe, add `--color=always` (`reel logs my-app -a --color=always | grep --color=always -i error | less -R`).
 
 **Where's the auth token cache?** In `~/.cache/reel/tokens`, with mode 0600 and kept only until the token expires. It saves ~300ms of `aws eks get-token` on every run. Turn it off with `REEL_NO_TOKEN_CACHE=1`.
 

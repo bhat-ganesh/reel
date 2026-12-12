@@ -122,22 +122,18 @@ func (a *app) addKube(root *cobra.Command) {
 
 	// ---- logs ----
 	var (
-		all, previous, noFollow, invert bool
-		container, grep                 string
-		tail                            int64
-		since                           time.Duration
+		all, previous, noFollow bool
+		container               string
+		tail                    int64
+		since                   time.Duration
 	)
 	logs := &cobra.Command{
 		Use: "logs [release] [part]", Aliases: []string{"l"}, GroupID: "kube",
-		Short: "Follow logs: pick a pod, -a for every pod at once, -g to search",
+		Short: "Follow logs: pick a pod, or -a for every pod at once",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			rel, c, err := a.relClient(ctx, relArg(args, 0), relArg(args, 1))
-			if err != nil {
-				return err
-			}
-			filter, err := newLogFilter(grep, invert)
 			if err != nil {
 				return err
 			}
@@ -157,8 +153,7 @@ func (a *app) addKube(root *cobra.Command) {
 				if len(ps) == 0 {
 					return sc.noneErr("pods")
 				}
-				filter.announce(opts.Follow)
-				return streamAll(ctx, c, ps, container, opts, filter)
+				return streamAll(ctx, c, ps, container, opts)
 			}
 			pod, err := a.pickPod(ctx, c, rel, relArg(args, 1), false)
 			if err != nil {
@@ -170,16 +165,15 @@ func (a *app) addKube(root *cobra.Command) {
 			}
 			opts.Container = ctr
 			fmt.Fprintln(os.Stderr, ui.Dim("📜 "+pod.Name+" ("+ctr+")"))
-			filter.announce(opts.Follow)
 			rc, err := c.CS.CoreV1().Pods(c.Namespace).GetLogs(pod.Name, &opts).Stream(ctx)
 			if err != nil {
 				return err
 			}
 			defer func() { _ = rc.Close() }()
-			if filter == nil && !ui.Color {
+			if !ui.Color {
 				_, err = io.Copy(os.Stdout, rc)
 			} else {
-				err = pumpLines(rc, filter)
+				err = colorCopy(rc)
 			}
 			if ctx.Err() != nil {
 				return nil
@@ -187,8 +181,6 @@ func (a *app) addKube(root *cobra.Command) {
 			return err
 		},
 	}
-	logs.Flags().StringVarP(&grep, "grep", "g", "", "only lines matching this regexp (smart-case: lowercase matches any case)")
-	logs.Flags().BoolVar(&invert, "invert", false, "with --grep: hide the matching lines instead")
 	logs.Flags().BoolVarP(&all, "all", "a", false, "stream every pod/container of the release, prefixed")
 	logs.Flags().BoolVarP(&previous, "previous", "p", false, "logs of the previous (crashed) container")
 	logs.Flags().BoolVar(&noFollow, "no-follow", false, "print and exit instead of following")
@@ -443,6 +435,30 @@ func (a *app) addCustom(root *cobra.Command) {
 }
 
 // ---- helpers ----
+
+// colorCopy streams logs line by line with color, flushing whenever the
+// input has nothing more buffered so `follow` stays live.
+func colorCopy(r io.Reader) error {
+	br := bufio.NewReaderSize(r, 64<<10)
+	w := bufio.NewWriterSize(os.Stdout, 32<<10)
+	defer func() { _ = w.Flush() }()
+	for {
+		line, err := br.ReadString('\n')
+		if line != "" {
+			_, _ = w.WriteString(ui.LogLine(strings.TrimRight(line, "\r\n")))
+			_ = w.WriteByte('\n')
+		}
+		if br.Buffered() == 0 {
+			_ = w.Flush()
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
 
 func (a *app) resources() ([]kube.Resource, error) {
 	rs := append([]kube.Resource{}, kube.DefaultResources...)
@@ -730,7 +746,7 @@ func printTable(w io.Writer, t *kube.Table, wide, prefix bool) {
 	ui.Table(w, rows)
 }
 
-func streamAll(ctx context.Context, c *kube.Client, ps []corev1.Pod, only string, base corev1.PodLogOptions, f *logFilter) error {
+func streamAll(ctx context.Context, c *kube.Client, ps []corev1.Pod, only string, base corev1.PodLogOptions) error {
 	if len(ps) == 0 {
 		return fmt.Errorf("📭 no pods")
 	}
@@ -771,13 +787,13 @@ func streamAll(ctx context.Context, c *kube.Client, ps []corev1.Pod, only string
 				sc := bufio.NewScanner(rc)
 				sc.Buffer(make([]byte, 64<<10), 4<<20)
 				for sc.Scan() {
-					text := sc.Text()
-					if !f.keep(text) {
-						continue
-					}
 					mu.Lock()
 					_, _ = out.WriteString(prefix)
-					_, _ = out.WriteString(f.render(text))
+					if ui.Color {
+						_, _ = out.WriteString(ui.LogLine(sc.Text()))
+					} else {
+						_, _ = out.Write(sc.Bytes())
+					}
 					_ = out.WriteByte('\n')
 					mu.Unlock()
 				}
