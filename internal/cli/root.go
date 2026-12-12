@@ -24,6 +24,7 @@ type app struct {
 	context    string
 	namespace  string
 	everything bool
+	colorMode  string
 	finished   bool
 	client     *kube.Client
 }
@@ -64,6 +65,10 @@ context and namespace.`,
 	root.PersistentFlags().StringVarP(&a.namespace, "namespace", "n", firstNonEmpty(os.Getenv("REEL_NAMESPACE"), cfg.Namespace), "namespace (default: the current context's namespace)")
 	root.PersistentFlags().BoolVar(&a.finished, "finished", false, "include finished cronjob/job runs (Completed pods, complete Jobs)")
 	root.PersistentFlags().BoolVarP(&a.everything, "everything", "e", false, "everything: finished runs plus leftovers that still carry the release's labels")
+
+	root.PersistentFlags().StringVar(&a.colorMode, "color", "auto", "color output: auto, always or never (always keeps color through pipes, e.g. `| less -R`)")
+	_ = root.RegisterFlagCompletionFunc("color", cobra.FixedCompletions([]string{"auto", "always", "never"}, cobra.ShellCompDirectiveNoFileComp))
+	root.PersistentPreRunE = func(*cobra.Command, []string) error { return ui.SetColor(a.colorMode) }
 
 	// show aliases in help: "rel, r, res   A release's resources…"
 	cobra.AddTemplateFunc("withAliases", func(c *cobra.Command) string {

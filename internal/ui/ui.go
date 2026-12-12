@@ -20,6 +20,21 @@ import (
 
 var Color = os.Getenv("NO_COLOR") == "" && term.IsTerminal(int(os.Stdout.Fd()))
 
+// SetColor applies --color: "always" keeps color when piped, "never" drops it, "auto" (the
+// default) colors only when stdout is a terminal and NO_COLOR is unset.
+func SetColor(mode string) error {
+	switch strings.ToLower(mode) {
+	case "", "auto":
+	case "always", "yes", "true":
+		Color = true
+	case "never", "no", "false":
+		Color = false
+	default:
+		return fmt.Errorf("--color: want auto, always or never, got %q", mode)
+	}
+	return nil
+}
+
 func paint(code, s string) string {
 	if !Color {
 		return s
