@@ -11,6 +11,14 @@ import (
 // Writes go through the real Helm SDK: hooks, new revisions and waits behave
 // exactly like `helm rollback` / `helm uninstall`, without needing the helm binary.
 
+func init() {
+	// Helm's SDK names its server-side-apply field manager after the running binary.
+	// Releases were applied by "helm", so acting as "reel" makes a rollback fight Helm
+	// over field ownership ("Apply failed with N conflicts: conflicts with \"helm\"").
+	// reel performs exactly what `helm rollback` would, so it uses the same identity.
+	helmkube.ManagedFieldsManager = "helm"
+}
+
 func helmConfig(context, namespace string) (*action.Configuration, error) {
 	flags := genericclioptions.NewConfigFlags(true)
 	flags.Context, flags.Namespace = &context, &namespace
