@@ -64,7 +64,7 @@ func (a *app) addHelm(root *cobra.Command) {
 	// ---- status ----
 	var showNotes bool
 	status := &cobra.Command{
-		Use: "status [release]", Aliases: []string{"st"}, GroupID: "helm",
+		Use: "status [release]", Aliases: []string{"s", "st"}, GroupID: "helm",
 		Short: "Release status, chart, and notes",
 		Args:  cobra.MaximumNArgs(1), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -100,7 +100,7 @@ func (a *app) addHelm(root *cobra.Command) {
 
 	// ---- hist ----
 	hist := &cobra.Command{
-		Use: "hist [release]", Aliases: []string{"history"}, GroupID: "helm",
+		Use: "hist [release]", Aliases: []string{"h", "history"}, GroupID: "helm",
 		Short: "Revision history",
 		Args:  cobra.MaximumNArgs(1), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -122,7 +122,7 @@ func (a *app) addHelm(root *cobra.Command) {
 	var valsRev int
 	var valsAll bool
 	vals := &cobra.Command{
-		Use: "vals [release]", Aliases: []string{"values"}, GroupID: "helm",
+		Use: "vals [release]", Aliases: []string{"v", "values"}, GroupID: "helm",
 		Short: "Values used for a revision (-a merges chart defaults)",
 		Args:  cobra.MaximumNArgs(1), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -157,7 +157,7 @@ func (a *app) addHelm(root *cobra.Command) {
 	// ---- man ----
 	var manRev int
 	man := &cobra.Command{
-		Use: "man [release]", Aliases: []string{"manifest"}, GroupID: "helm",
+		Use: "man [release]", Aliases: []string{"m", "manifest"}, GroupID: "helm",
 		Short: "Rendered manifest of a revision",
 		Args:  cobra.MaximumNArgs(1), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -180,7 +180,7 @@ func (a *app) addHelm(root *cobra.Command) {
 	var noWait bool
 	var timeout time.Duration
 	roll := &cobra.Command{
-		Use: "roll [release] [revision]", Aliases: []string{"rollback"}, GroupID: "helm",
+		Use: "roll [release] [revision]", Aliases: []string{"rb", "rollback"}, GroupID: "helm",
 		Short: "Roll back (pick a revision if omitted), with confirmation",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {

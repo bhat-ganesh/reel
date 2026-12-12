@@ -230,6 +230,12 @@ func (s *scope) dropFinishedRows(ts []*kube.Table) []*kube.Table {
 
 // noneErr explains an empty result.
 func (s *scope) noneErr(what string) error {
+	if s.part != "" && s.owned != nil && (s.owned.Known(s.rel+"-"+s.part) || s.owned.Known(s.part)) {
+		return fmt.Errorf("💤 %s %q is in the release but has no %s right now (scaled to 0 / hibernated?)", s.rel, s.part, what)
+	}
+	if s.part == "" && s.owned != nil {
+		return fmt.Errorf("💤 %s has no %s right now (scaled to 0 / hibernated?)", s.rel, what)
+	}
 	if s.part != "" && len(s.others) > 0 {
 		return fmt.Errorf("no %s for part %q of %s. Parts: %s", what, s.part, s.rel, strings.Join(s.parts(), ", "))
 	}

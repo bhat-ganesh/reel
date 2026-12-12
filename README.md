@@ -93,27 +93,30 @@ Without flags, reel uses your **kubeconfig's current context and namespace**, ho
 
 Output is colorized 🌈 when you're in a terminal: statuses, READY counts, restarts, ages, and in **logs**: levels, timestamps and JSON keys, with the text untouched. Piped output is plain, and `NO_COLOR=1` turns color off. Lists are sorted by name, so a release's parts group together. `ls` is newest first, and `hist`/`ev` are chronological. Every command starts with a `📍 context › namespace › release` line on stderr.
 
+Every command has a short alias, shown after the `·` and in `reel help`: `reel r`, `reel p`, `reel l`, `reel d`… Ctrl-C at any prompt aborts, and a second Ctrl-C force-quits.
+
 ### 🐳 Kubernetes
 | command | what it does |
 |---|---|
-| `reel rel [rel] [part]` | the release's resources: pods, svc, deploys, jobs, ingresses, HTTPRoutes, secrets… (`-o` adds wide columns + idle ReplicaSets) |
-| `reel pods [rel] [part]` | its pods, wide. `-w` refreshes them live 👀 |
-| `reel logs [rel] [part]` | pick a pod and follow it. `-a` streams **all** pods with colored prefixes, `-p` shows the previous crash 💥, plus `--since 10m` and `--tail N` |
-| `reel exec [rel] [part] [-- cmd]` | open a shell (bash if it's there), or run a command |
-| `reel desc [rel] [part]` | a compact pod summary: containers, states, last crash, resources, events. `-e` gives the full `kubectl describe` 🔍 |
-| `reel ev [rel]` | recent events for the release's objects (`-W` for warnings only) |
-| `reel pf [rel] [port]` | port-forward to one of its services 🔌 (`-l` sets the local port) |
-| `reel restart [rel] [part]` | rollout-restart the deployments/statefulsets you pick (TAB marks several) 🔄 |
+| `reel rel [rel] [part]` · `r` | the release's resources: pods, svc, deploys, jobs, ingresses, HTTPRoutes, secrets… (`-o` adds wide columns + idle ReplicaSets) |
+| `reel pods [rel] [part]` · `p` | its pods, wide. `-w` refreshes them live 👀 |
+| `reel logs [rel] [part]` · `l` | pick a pod and follow it. `-a` streams **all** pods with colored prefixes, `-p` shows the previous crash 💥, plus `--since 10m` and `--tail N` |
+| `reel exec [rel] [part] [-- cmd]` · `x` | open a shell (bash if it's there), or run a command |
+| `reel desc [rel] [part]` · `d` | a compact pod summary: containers, states, last crash, resources, events. `-e` gives the full `kubectl describe` 🔍 |
+| `reel ev [rel]` · `e` | recent events for the release's objects (`-W` for warnings only) |
+| `reel pf [rel] [port]` · `f` | port-forward to one of its services 🔌 (`-l` sets the local port) |
+| `reel restart [rel] [part]` · `rs` | rollout-restart the deployments/statefulsets you pick (TAB marks several) 🔄 |
+| `reel kill [rel] [part]` · `k` | delete the pods you pick (TAB marks several) and let their controller recreate them 💀 (`--force` = no grace period) |
 
 ### ⛵ Helm
 | command | what it does |
 |---|---|
-| `reel ls [filter]` | releases, newest first (`-A` for all namespaces) |
-| `reel status [rel]` | status, chart, revision (`--notes` for release notes) |
-| `reel hist [rel]` | revision history |
-| `reel vals [rel]` | the values it was deployed with (`-a` adds chart defaults, `-r N` picks a revision) |
-| `reel man [rel]` | the rendered manifest (`-r N`) |
-| `reel roll [rel] [rev]` | roll back. No revision → you pick one. Always asks first ⏪ |
+| `reel ls [filter]` · `list` | releases, newest first (`-A` for all namespaces) |
+| `reel status [rel]` · `s` | status, chart, revision (`--notes` for release notes) |
+| `reel hist [rel]` · `h` | revision history |
+| `reel vals [rel]` · `v` | the values it was deployed with (`-a` adds chart defaults, `-r N` picks a revision) |
+| `reel man [rel]` · `m` | the rendered manifest (`-r N`) |
+| `reel roll [rel] [rev]` · `rb` | roll back. No revision → you pick one. Always asks first ⏪ |
 | `reel del [rel]` | uninstall. You have to **type the release name** to confirm 🧨 |
 
 Rollback and uninstall run through the official Helm SDK, so hooks, waits and new revisions behave exactly like `helm` does.

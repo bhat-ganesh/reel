@@ -142,6 +142,16 @@ func (o *Owned) Root(kind, name string, labels map[string]string, owners []metav
 	return "", false
 }
 
+// Known reports whether the manifest defines an object with this name.
+func (o *Owned) Known(name string) bool {
+	for _, names := range o.objs {
+		if names[name] {
+			return true
+		}
+	}
+	return false
+}
+
 func isDigits(s string) bool {
 	if s == "" {
 		return false

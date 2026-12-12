@@ -31,7 +31,7 @@ func (a *app) addKube(root *cobra.Command) {
 	// ---- rel ----
 	var wide bool
 	res := &cobra.Command{
-		Use: "rel [release] [part]", Aliases: []string{"res", "r"}, GroupID: "kube",
+		Use: "rel [release] [part]", Aliases: []string{"r", "res"}, GroupID: "kube",
 		Short: "A release's resources: pods, svc, deploys, jobs, routes… (parallel)",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -258,7 +258,7 @@ func (a *app) addKube(root *cobra.Command) {
 	var warnOnly bool
 	var limit int
 	ev := &cobra.Command{
-		Use: "ev [release] [part]", Aliases: []string{"events"}, GroupID: "kube",
+		Use: "ev [release] [part]", Aliases: []string{"e", "events"}, GroupID: "kube",
 		Short: "Recent events for a release's objects",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -324,7 +324,7 @@ func (a *app) addKube(root *cobra.Command) {
 	// ---- pf ----
 	var local int
 	pf := &cobra.Command{
-		Use: "pf [release] [port]", Aliases: []string{"port-forward"}, GroupID: "kube",
+		Use: "pf [release] [port]", Aliases: []string{"f", "port-forward"}, GroupID: "kube",
 		Short: "Port-forward to one of the release's services",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -346,7 +346,7 @@ func (a *app) addKube(root *cobra.Command) {
 
 	// ---- restart ----
 	restart := &cobra.Command{
-		Use: "restart [release] [part]", GroupID: "kube",
+		Use: "restart [release] [part]", Aliases: []string{"rs"}, GroupID: "kube",
 		Short: "Rollout-restart deployments/statefulsets you pick",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -359,7 +359,24 @@ func (a *app) addKube(root *cobra.Command) {
 		},
 	}
 
-	root.AddCommand(res, pods, logs, execCmd, desc, ev, pf, restart)
+	// ---- kill ----
+	var force bool
+	kill := &cobra.Command{
+		Use: "kill [release] [part]", Aliases: []string{"k"}, GroupID: "kube",
+		Short: "Delete pods you pick (their controller recreates them)",
+		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			rel, c, err := a.relClient(ctx, relArg(args, 0), relArg(args, 1))
+			if err != nil {
+				return err
+			}
+			return a.killPods(ctx, c, rel, relArg(args, 1), force)
+		},
+	}
+	kill.Flags().BoolVar(&force, "force", false, "delete immediately (grace period 0)")
+
+	root.AddCommand(res, pods, logs, execCmd, desc, ev, pf, restart, kill)
 }
 
 // addCustom turns config `commands:` into subcommands (e.g. `reel rails <release>`).
@@ -586,23 +603,49 @@ func (a *app) pickPod(ctx context.Context, c *kube.Client, rel, comp string, run
 	if len(ps) == 0 {
 		return nil, sc.noneErr(map[bool]string{true: "running pods", false: "pods"}[runningOnly])
 	}
-	w, sw := 0, 0
-	for i := range ps {
-		w = max(w, len(ps[i].Name))
-		sw = max(sw, len(kube.Status(&ps[i])))
-	}
-	items := make([]string, len(ps))
-	for i := range ps {
-		p := &ps[i]
-		r, t := kube.Ready(p)
-		items[i] = fmt.Sprintf("%-*s  %s  %s  %s  %s", w, p.Name, ui.Ready(r, t), ui.Pad(ui.Status(kube.Status(p)), kube.Status(p), sw),
-			ui.Restarts(fmt.Sprintf("%3d restarts", kube.Restarts(p)), kube.Restarts(p)), ui.Dim(ui.Age(p.CreationTimestamp.Time)))
-	}
+	items := podItems(ps)
 	i, err := ui.Pick("pod", items, "")
 	if err != nil {
 		return nil, err
 	}
 	return &ps[i], nil
+}
+
+func (a *app) killPods(ctx context.Context, c *kube.Client, rel, part string, force bool) error {
+	ps, sc, err := a.releasePods(ctx, c, rel, part)
+	if err != nil {
+		return err
+	}
+	if len(ps) == 0 {
+		return sc.noneErr("pods")
+	}
+	items := podItems(ps)
+	idx, err := ui.PickMulti("kill", items)
+	if err != nil {
+		return err
+	}
+	for _, i := range idx {
+		fmt.Println("  " + ps[i].Name)
+	}
+	how := ""
+	if force {
+		how = " (force, no grace period)"
+	}
+	if !ui.Confirm(fmt.Sprintf("💀 Delete %d pod(s) in %s/%s%s?", len(idx), c.Context, c.Namespace, how)) {
+		return ui.ErrAborted
+	}
+	opts := metav1.DeleteOptions{}
+	if force {
+		zero := int64(0)
+		opts.GracePeriodSeconds = &zero
+	}
+	for _, i := range idx {
+		if err := c.CS.CoreV1().Pods(c.Namespace).Delete(ctx, ps[i].Name, opts); err != nil {
+			return fmt.Errorf("%s: %w", ps[i].Name, err)
+		}
+		fmt.Println("💀 " + ui.Green("deleted ") + ps[i].Name)
+	}
+	return nil
 }
 
 func (a *app) firstRunning(ctx context.Context, c *kube.Client, rel, comp string) (*corev1.Pod, error) {
@@ -616,6 +659,23 @@ func (a *app) firstRunning(ctx context.Context, c *kube.Client, rel, comp string
 		}
 	}
 	return nil, fmt.Errorf("no running pod for %q (component %q)", rel, comp)
+}
+
+// podItems formats pods for the pickers: name, ready, status, restarts, age.
+func podItems(ps []corev1.Pod) []string {
+	w, sw := 0, 0
+	for i := range ps {
+		w = max(w, len(ps[i].Name))
+		sw = max(sw, len(kube.Status(&ps[i])))
+	}
+	items := make([]string, len(ps))
+	for i := range ps {
+		p := &ps[i]
+		r, t := kube.Ready(p)
+		items[i] = fmt.Sprintf("%-*s  %s  %s  %s  %s", w, p.Name, ui.Ready(r, t), ui.Pad(ui.Status(kube.Status(p)), kube.Status(p), sw),
+			ui.Restarts(fmt.Sprintf("%3d restarts", kube.Restarts(p)), kube.Restarts(p)), ui.Dim(ui.Age(p.CreationTimestamp.Time)))
+	}
+	return items
 }
 
 // pickContainer: explicit > default-container annotation > only one > picker

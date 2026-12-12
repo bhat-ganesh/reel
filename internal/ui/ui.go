@@ -8,6 +8,7 @@ import (
 	"hash/fnv"
 	"io"
 	"os"
+	"os/signal"
 	"regexp"
 	"strings"
 	"time"
@@ -206,17 +207,43 @@ func PickMulti(prompt string, items []string) ([]int, error) {
 	return runPicker(prompt, items, "", true)
 }
 
-func readLine(prompt string) string {
+// readLine reads one answer; Ctrl-C (or EOF) aborts.
+func readLine(prompt string) (string, bool) {
 	fmt.Fprint(os.Stderr, prompt)
-	s, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	return strings.TrimSpace(s)
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	defer signal.Stop(sig)
+	type res struct {
+		s   string
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		s, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		ch <- res{s, err}
+	}()
+	select {
+	case <-sig:
+		fmt.Fprintln(os.Stderr)
+		return "", false
+	case r := <-ch:
+		if r.err != nil && r.s == "" {
+			fmt.Fprintln(os.Stderr)
+			return "", false
+		}
+		return strings.TrimSpace(r.s), true
+	}
 }
 
-// Confirm asks y/N.
+// Confirm asks y/N. Ctrl-C or anything but y/yes is a no.
 func Confirm(prompt string) bool {
-	a := strings.ToLower(readLine(prompt + " [y/N] "))
-	return a == "y" || a == "yes"
+	a, ok := readLine(prompt + " [y/N] ")
+	a = strings.ToLower(a)
+	return ok && (a == "y" || a == "yes")
 }
 
 // ConfirmTyped requires typing want exactly.
-func ConfirmTyped(prompt, want string) bool { return readLine(prompt) == want }
+func ConfirmTyped(prompt, want string) bool {
+	a, ok := readLine(prompt)
+	return ok && a == want
+}

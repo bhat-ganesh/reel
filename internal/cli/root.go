@@ -65,6 +65,12 @@ context and namespace.`,
 	root.PersistentFlags().BoolVar(&a.finished, "finished", false, "include finished cronjob/job runs (Completed pods, complete Jobs)")
 	root.PersistentFlags().BoolVarP(&a.everything, "everything", "e", false, "everything: finished runs plus leftovers that still carry the release's labels")
 
+	// show aliases in help: "rel, r, res   A release's resources…"
+	cobra.AddTemplateFunc("withAliases", func(c *cobra.Command) string {
+		return strings.Join(append([]string{c.Name()}, c.Aliases...), ", ")
+	})
+	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(), "{{rpad .Name .NamePadding }}", "{{rpad (withAliases .) 22}}"))
+
 	root.AddGroup(&cobra.Group{ID: "kube", Title: "Kubernetes:"}, &cobra.Group{ID: "helm", Title: "Helm:"})
 	a.addKube(root)
 	a.addHelm(root)
@@ -72,6 +78,7 @@ context and namespace.`,
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	go func() { <-ctx.Done(); stop() }() // first Ctrl-C cancels cleanly; a second one force-quits
 	if err := root.ExecuteContext(ctx); err != nil {
 		if err == ui.ErrAborted || ctx.Err() != nil {
 			return 130
