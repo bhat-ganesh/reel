@@ -4,8 +4,8 @@ project_name: reel
 
 before:
   hooks:
-    - go mod tidy
-    - sh -c 'mkdir -p completions && for s in bash zsh fish; do go run . completion $s > completions/reel.$s; done'
+    # one build, three completion scripts (go run per shell recompiled everything 3×)
+    - sh -c 'mkdir -p completions && go build -o completions/.reel . && for s in bash zsh fish; do ./completions/.reel completion $s > completions/reel.$s; done && rm completions/.reel'
 
 builds:
   - env: [CGO_ENABLED=0]
