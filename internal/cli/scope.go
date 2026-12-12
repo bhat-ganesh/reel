@@ -46,7 +46,7 @@ func (a *app) startScope(ctx context.Context, c *kube.Client, rel, part string) 
 		r, err := release.Latest(ctx, c, rel)
 		if err != nil {
 			if apierrors.IsNotFound(err) || errors.Is(err, release.ErrNotFound) {
-				fmt.Fprintln(os.Stderr, ui.Dim(fmt.Sprintf("note: %q isn't a Helm release here, matching by labels", rel)))
+				fmt.Fprintln(os.Stderr, ui.Dim(fmt.Sprintf("ℹ️  %q isn't a Helm release here, matching by labels", rel)))
 				return
 			}
 			s.err = err
@@ -250,7 +250,10 @@ func (a *app) releasePods(ctx context.Context, c *kube.Client, rel, part string)
 }
 
 func (a *app) where(c *kube.Client, rel, part string) {
-	target := ui.Bold(rel)
+	target := ""
+	if rel != "" {
+		target = ui.Dim(" › ") + ui.Bold(rel)
+	}
 	if part != "" {
 		target += ui.Dim(" › ") + ui.Bold(part)
 	}
@@ -260,5 +263,5 @@ func (a *app) where(c *kube.Client, rel, part string) {
 	} else if a.finished {
 		mode = ui.Yellow("  (+finished)")
 	}
-	fmt.Fprintln(os.Stderr, "📍 "+ui.Cyan(c.Context)+ui.Dim(" › ")+ui.Magenta(c.Namespace)+ui.Dim(" › ")+target+mode)
+	fmt.Fprintln(os.Stderr, "📍 "+ui.Cyan(c.Context)+ui.Dim(" › ")+ui.Magenta(c.Namespace)+target+mode)
 }

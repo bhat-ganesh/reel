@@ -170,7 +170,7 @@ func (p *picker) clear() {
 func (p *picker) render() {
 	var b strings.Builder
 	b.WriteString("\r\x1b[J")
-	b.WriteString(paintAlways("36;1", p.prompt+"> ") + string(p.query) + paintAlways("2", fmt.Sprintf("  %d/%d", len(p.matches), len(p.items))))
+	b.WriteString("🔍 " + paintAlways("36;1", p.prompt+"> ") + string(p.query) + paintAlways("2", fmt.Sprintf("  %d/%d", len(p.matches), len(p.items))))
 	if p.multi {
 		b.WriteString(paintAlways("2", "  TAB mark · ENTER done"))
 	}

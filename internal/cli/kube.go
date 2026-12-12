@@ -36,12 +36,11 @@ func (a *app) addKube(root *cobra.Command) {
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			rel, c, err := a.relClient(ctx, relArg(args, 0))
+			part := relArg(args, 1)
+			rel, c, err := a.relClient(ctx, relArg(args, 0), part)
 			if err != nil {
 				return err
 			}
-			part := relArg(args, 1)
-			a.where(c, rel, part)
 			tables, sc, err := a.scopedTables(ctx, c, rel, part)
 			if err != nil {
 				return err
@@ -77,16 +76,13 @@ func (a *app) addKube(root *cobra.Command) {
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			rel, c, err := a.relClient(ctx, relArg(args, 0))
+			part := relArg(args, 1)
+			rel, c, err := a.relClient(ctx, relArg(args, 0), part)
 			if err != nil {
 				return err
 			}
 			podRes := []kube.Resource{kube.DefaultResources[0]}
-			part := relArg(args, 1)
 			sel := a.cfg.SelectorsFor(rel, "")
-			if !watch {
-				a.where(c, rel, part)
-			}
 			sc := a.startScope(ctx, c, rel, part) // loads in parallel with the first pod list
 			for {
 				tables, err := c.Tables(ctx, podRes, sel)
@@ -97,7 +93,7 @@ func (a *app) addKube(root *cobra.Command) {
 					return err
 				}
 				sc.others, sc.hiddenDone = map[string]int{}, 0
-				tables = sc.dropFinishedRows(sc.filterTables(tables))
+				tables = kube.SortRows(sc.dropFinishedRows(sc.filterTables(tables)))
 				if watch {
 					fmt.Print("\x1b[H\x1b[2J")
 					fmt.Println(ui.Dim(fmt.Sprintf("%s  %s/%s  every 2s, Ctrl-C to stop", time.Now().Format("15:04:05"), c.Context, c.Namespace)))
@@ -106,7 +102,7 @@ func (a *app) addKube(root *cobra.Command) {
 					if !watch && part != "" {
 						return sc.noneErr("pods")
 					}
-					fmt.Println("no pods")
+					fmt.Println("📭 no pods")
 				} else {
 					printTable(os.Stdout, tables[0], true, false)
 				}
@@ -137,7 +133,7 @@ func (a *app) addKube(root *cobra.Command) {
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			rel, c, err := a.relClient(ctx, relArg(args, 0))
+			rel, c, err := a.relClient(ctx, relArg(args, 0), relArg(args, 1))
 			if err != nil {
 				return err
 			}
@@ -168,12 +164,17 @@ func (a *app) addKube(root *cobra.Command) {
 				return err
 			}
 			opts.Container = ctr
+			fmt.Fprintln(os.Stderr, ui.Dim("📜 "+pod.Name+" ("+ctr+")"))
 			rc, err := c.CS.CoreV1().Pods(c.Namespace).GetLogs(pod.Name, &opts).Stream(ctx)
 			if err != nil {
 				return err
 			}
 			defer func() { _ = rc.Close() }()
-			_, err = io.Copy(os.Stdout, rc)
+			if !ui.Color {
+				_, err = io.Copy(os.Stdout, rc)
+			} else {
+				err = colorCopy(rc)
+			}
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -202,7 +203,7 @@ func (a *app) addKube(root *cobra.Command) {
 			if len(command) == 0 {
 				command = []string{"sh", "-c", "command -v bash >/dev/null && exec bash || exec sh"}
 			}
-			rel, c, err := a.relClient(ctx, relArg(pos, 0))
+			rel, c, err := a.relClient(ctx, relArg(pos, 0), relArg(pos, 1))
 			if err != nil {
 				return err
 			}
@@ -214,6 +215,7 @@ func (a *app) addKube(root *cobra.Command) {
 			if err != nil {
 				return err
 			}
+			fmt.Fprintln(os.Stderr, ui.Dim("🐚 "+pod.Name+" ("+ctr+")"))
 			return c.Exec(ctx, pod.Name, ctr, command)
 		},
 	}
@@ -222,17 +224,31 @@ func (a *app) addKube(root *cobra.Command) {
 	// ---- desc ----
 	desc := &cobra.Command{
 		Use: "desc [release] [part]", Aliases: []string{"d"}, GroupID: "kube",
-		Short: "Describe a pod: containers, states, last crash, conditions, events",
+		Short: "Describe a pod (compact; -e for the full kubectl-style describe)",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			rel, c, err := a.relClient(ctx, relArg(args, 0))
+			rel, c, err := a.relClient(ctx, relArg(args, 0), relArg(args, 1))
 			if err != nil {
 				return err
 			}
 			pod, err := a.pickPod(ctx, c, rel, relArg(args, 1), false)
 			if err != nil {
 				return err
+			}
+			if a.everything {
+				out, err := c.DescribePod(pod.Name)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(os.Stderr, ui.Dim("🔍 kubectl-style describe of "+pod.Name))
+				for _, line := range strings.SplitAfter(out, "\n") {
+					fmt.Print(ui.DescribeLine(strings.TrimSuffix(line, "\n")))
+					if strings.HasSuffix(line, "\n") {
+						fmt.Println()
+					}
+				}
+				return nil
 			}
 			return describePod(ctx, c, pod)
 		},
@@ -373,7 +389,7 @@ func (a *app) addCustom(root *cobra.Command) {
 				}
 				ctx := cmd.Context()
 				pos, extra := splitDash(cmd, args)
-				rel, c, err := a.relClient(ctx, relArg(pos, 0))
+				rel, c, err := a.relClientQuiet(ctx, relArg(pos, 0))
 				if err != nil {
 					return err
 				}
@@ -402,6 +418,30 @@ func (a *app) addCustom(root *cobra.Command) {
 }
 
 // ---- helpers ----
+
+// colorCopy streams logs line by line with color, flushing whenever the
+// input has nothing more buffered so `follow` stays live.
+func colorCopy(r io.Reader) error {
+	br := bufio.NewReaderSize(r, 64<<10)
+	w := bufio.NewWriterSize(os.Stdout, 32<<10)
+	defer func() { _ = w.Flush() }()
+	for {
+		line, err := br.ReadString('\n')
+		if line != "" {
+			_, _ = w.WriteString(ui.LogLine(strings.TrimRight(line, "\r\n")))
+			_ = w.WriteByte('\n')
+		}
+		if br.Buffered() == 0 {
+			_ = w.Flush()
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
 
 func (a *app) resources() ([]kube.Resource, error) {
 	rs := append([]kube.Resource{}, kube.DefaultResources...)
@@ -433,7 +473,7 @@ func (a *app) scopedTables(ctx context.Context, c *kube.Client, rel, part string
 	if owned != nil {
 		tables = addUnlabelled(ctx, c, rs, tables, owned)
 	}
-	return sc.filterTables(tables), sc, nil
+	return kube.SortRows(sc.filterTables(tables)), sc, nil
 }
 
 // hideIdleReplicaSets drops old ReplicaSets scaled to 0 (rollout history noise).
@@ -504,7 +544,16 @@ func addUnlabelled(ctx context.Context, c *kube.Client, rs []kube.Resource, tabl
 	return out
 }
 
-func (a *app) relClient(ctx context.Context, arg string) (string, *kube.Client, error) {
+// relClient resolves the release and prints the 📍 line (stderr).
+func (a *app) relClient(ctx context.Context, arg string, part ...string) (string, *kube.Client, error) {
+	rel, c, err := a.relClientQuiet(ctx, arg)
+	if err == nil {
+		a.where(c, rel, strings.Join(part, ""))
+	}
+	return rel, c, err
+}
+
+func (a *app) relClientQuiet(ctx context.Context, arg string) (string, *kube.Client, error) {
 	c, err := a.kube()
 	if err != nil {
 		return "", nil, err
@@ -639,7 +688,7 @@ func printTable(w io.Writer, t *kube.Table, wide, prefix bool) {
 
 func streamAll(ctx context.Context, c *kube.Client, ps []corev1.Pod, only string, base corev1.PodLogOptions) error {
 	if len(ps) == 0 {
-		return fmt.Errorf("no pods")
+		return fmt.Errorf("📭 no pods")
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -680,7 +729,11 @@ func streamAll(ctx context.Context, c *kube.Client, ps []corev1.Pod, only string
 				for sc.Scan() {
 					mu.Lock()
 					_, _ = out.WriteString(prefix)
-					_, _ = out.Write(sc.Bytes())
+					if ui.Color {
+						_, _ = out.WriteString(ui.LogLine(sc.Text()))
+					} else {
+						_, _ = out.Write(sc.Bytes())
+					}
 					_ = out.WriteByte('\n')
 					mu.Unlock()
 				}
@@ -709,7 +762,7 @@ func printEvents(evs []corev1.Event, limit int) {
 		evs = evs[len(evs)-limit:]
 	}
 	if len(evs) == 0 {
-		fmt.Println("no events")
+		fmt.Println("📭 no events")
 		return
 	}
 	rows := [][]string{{"AGE", "TYPE", "REASON", "OBJECT", "COUNT", "MESSAGE"}}
@@ -738,7 +791,7 @@ func describePod(ctx context.Context, c *kube.Client, p *corev1.Pod) error {
 	}()
 
 	r, t := kube.Ready(p)
-	fmt.Printf("%s %s\n", ui.Bold("Pod:"), p.Name)
+	fmt.Printf("🔍 %s %s  %s\n", ui.Bold("Pod:"), p.Name, ui.Dim("(-e for the full kubectl-style describe)"))
 	fmt.Printf("%s %s   %s %d/%d   %s %d   %s %s\n", ui.Bold("Status:"), ui.Status(kube.Status(p)),
 		ui.Bold("Ready:"), r, t, ui.Bold("Restarts:"), kube.Restarts(p), ui.Bold("Age:"), ui.Age(p.CreationTimestamp.Time))
 	fmt.Printf("%s %s   %s %s   %s %s\n", ui.Bold("Node:"), p.Spec.NodeName, ui.Bold("IP:"), p.Status.PodIP, ui.Bold("QoS:"), p.Status.QOSClass)
@@ -750,7 +803,7 @@ func describePod(ctx context.Context, c *kube.Client, p *corev1.Pod) error {
 	for _, s := range append(p.Status.InitContainerStatuses, p.Status.ContainerStatuses...) {
 		statuses[s.Name] = s
 	}
-	fmt.Println()
+	fmt.Printf("\n%s\n", ui.Bold("📦 Containers"))
 	rows := [][]string{{"CONTAINER", "READY", "RESTARTS", "STATE", "LAST TERMINATION", "IMAGE", "REQ CPU/MEM", "LIM CPU/MEM"}}
 	add := func(prefix string, cs []corev1.Container) {
 		for _, ct := range cs {
@@ -784,9 +837,9 @@ func describePod(ctx context.Context, c *kube.Client, p *corev1.Pod) error {
 		}
 	}
 	if len(bad) > 0 {
-		fmt.Printf("\n%s\n  %s\n", ui.Bold("Conditions not met:"), strings.Join(bad, "\n  "))
+		fmt.Printf("\n%s\n  %s\n", ui.Bold("⚠️  Conditions not met"), strings.Join(bad, "\n  "))
 	}
-	fmt.Printf("\n%s\n", ui.Bold("Events:"))
+	fmt.Printf("\n%s\n", ui.Bold("📋 Events"))
 	printEvents(<-evCh, 20)
 	return nil
 }
@@ -824,6 +877,7 @@ func (a *app) portForward(ctx context.Context, c *kube.Client, rel string, want,
 		}
 		svcs = kept
 	}
+	sort.Slice(svcs, func(i, j int) bool { return svcs[i].Name < svcs[j].Name })
 	type choice struct {
 		svc  *corev1.Service
 		port corev1.ServicePort
@@ -881,7 +935,7 @@ func (a *app) portForward(ctx context.Context, c *kube.Client, rel string, want,
 			local += 8000
 		}
 	}
-	fmt.Fprintln(os.Stderr, ui.Cyan(fmt.Sprintf("🎣 localhost:%d → svc/%s:%d (pod %s:%d)  Ctrl-C to stop", local, ch.svc.Name, ch.port.Port, pod.Name, target)))
+	fmt.Fprintln(os.Stderr, ui.Cyan(fmt.Sprintf("🔌 localhost:%d → svc/%s:%d (pod %s:%d)  Ctrl-C to stop", local, ch.svc.Name, ch.port.Port, pod.Name, target)))
 	return c.PortForward(pod.Name, local, target)
 }
 
@@ -932,6 +986,7 @@ func (a *app) restart(ctx context.Context, c *kube.Client, rel, part string) err
 		}
 		ts = kept
 	}
+	sort.Slice(ts, func(i, j int) bool { return ts[i].kind+"/"+ts[i].name < ts[j].kind+"/"+ts[j].name })
 	items := make([]string, len(ts))
 	for i, t := range ts {
 		items[i] = t.kind + "/" + t.name
@@ -943,7 +998,7 @@ func (a *app) restart(ctx context.Context, c *kube.Client, rel, part string) err
 	for _, i := range idx {
 		fmt.Println("  " + items[i])
 	}
-	if !ui.Confirm(fmt.Sprintf("Restart %d workload(s) in %s/%s?", len(idx), c.Context, c.Namespace)) {
+	if !ui.Confirm(fmt.Sprintf("🔄 Restart %d workload(s) in %s/%s?", len(idx), c.Context, c.Namespace)) {
 		return ui.ErrAborted
 	}
 	patch := []byte(fmt.Sprintf(`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":%q}}}}}`, time.Now().Format(time.RFC3339)))
@@ -958,7 +1013,7 @@ func (a *app) restart(ctx context.Context, c *kube.Client, rel, part string) err
 		if err != nil {
 			return fmt.Errorf("%s: %w", items[i], err)
 		}
-		fmt.Println(ui.Green("✓ restarted ") + items[i])
+		fmt.Println("🔄 " + ui.Green("restarted ") + items[i])
 	}
 	return nil
 }

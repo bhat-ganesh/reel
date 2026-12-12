@@ -87,7 +87,7 @@ $ reel rel -C prod-cluster -n payments api
 ```
 Without flags, reel uses your **kubeconfig's current context and namespace**, however you set them. Precedence: flags → `REEL_CONTEXT`/`REEL_NAMESPACE` → config → kubeconfig. Every `rel`/`pods` run prints a little `📍 context › namespace › release` line so you always know where you are.
 
-Output is colorized 🌈 when you're in a terminal: statuses, READY counts, restarts, ages. Piped output is plain, and `NO_COLOR=1` turns color off.
+Output is colorized 🌈 when you're in a terminal: statuses, READY counts, restarts, ages, and in **logs**: levels, timestamps and JSON keys, with the text untouched. Piped output is plain, and `NO_COLOR=1` turns color off. Lists are sorted by name, so a release's parts group together. `ls` is newest first, and `hist`/`ev` are chronological. Every command starts with a `📍 context › namespace › release` line on stderr.
 
 ### 🐳 Kubernetes
 | command | what it does |
@@ -96,7 +96,7 @@ Output is colorized 🌈 when you're in a terminal: statuses, READY counts, rest
 | `reel pods [rel] [part]` | its pods, wide. `-w` refreshes them live 👀 |
 | `reel logs [rel] [part]` | pick a pod and follow it. `-a` streams **all** pods with colored prefixes, `-p` shows the previous crash 💥, plus `--since 10m` and `--tail N` |
 | `reel exec [rel] [part] [-- cmd]` | open a shell (bash if it's there), or run a command |
-| `reel desc [rel] [part]` | a pod's containers, states, last termination, resources and events |
+| `reel desc [rel] [part]` | a compact pod summary: containers, states, last crash, resources, events. `-e` gives the full `kubectl describe` 🔍 |
 | `reel ev [rel]` | recent events for the release's objects (`-W` for warnings only) |
 | `reel pf [rel] [port]` | port-forward to one of its services 🔌 (`-l` sets the local port) |
 | `reel restart [rel] [part]` | rollout-restart the deployments/statefulsets you pick (TAB marks several) 🔄 |
@@ -105,7 +105,7 @@ Output is colorized 🌈 when you're in a terminal: statuses, READY counts, rest
 | command | what it does |
 |---|---|
 | `reel ls [filter]` | releases, newest first (`-A` for all namespaces) |
-| `reel status [rel]` | status, chart, notes |
+| `reel status [rel]` | status, chart, revision (`--notes` for release notes) |
 | `reel hist [rel]` | revision history |
 | `reel vals [rel]` | the values it was deployed with (`-a` adds chart defaults, `-r N` picks a revision) |
 | `reel man [rel]` | the rendered manifest (`-r N`) |

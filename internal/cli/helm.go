@@ -28,6 +28,11 @@ func (a *app) addHelm(root *cobra.Command) {
 			if err != nil {
 				return err
 			}
+			if allNS {
+				fmt.Fprintln(os.Stderr, "📍 "+ui.Cyan(c.Context)+ui.Dim(" › ")+ui.Magenta("all namespaces"))
+			} else {
+				a.where(c, "", "")
+			}
 			rels, err := release.List(cmd.Context(), c, allNS)
 			if err != nil {
 				return err
@@ -57,6 +62,7 @@ func (a *app) addHelm(root *cobra.Command) {
 	ls.Flags().BoolVarP(&allNS, "all-namespaces", "A", false, "all namespaces")
 
 	// ---- status ----
+	var showNotes bool
 	status := &cobra.Command{
 		Use: "status [release]", Aliases: []string{"st"}, GroupID: "helm",
 		Short: "Release status, chart, and notes",
@@ -75,16 +81,22 @@ func (a *app) addHelm(root *cobra.Command) {
 			kv("Name", r.Name)
 			kv("Namespace", r.Namespace)
 			kv("Revision", strconv.Itoa(r.Version))
-			kv("Status", ui.Status(r.Info.Status))
+			kv("Status", ui.Status(r.Info.Status)+" "+statusEmoji(r.Info.Status))
 			kv("Chart", r.Chart.Metadata.Name+"-"+r.Chart.Metadata.Version+"  (app "+r.Chart.Metadata.AppVersion+")")
 			kv("Deployed", r.Info.LastDeployed.Local().Format(time.DateTime)+"  ("+ui.Age(r.Info.LastDeployed)+" ago)")
 			kv("Message", r.Info.Description)
 			if n := strings.TrimSpace(r.Info.Notes); n != "" {
-				fmt.Printf("\n%s\n%s\n", ui.Bold("Notes:"), n)
+				if showNotes {
+					fmt.Printf("\n%s\n%s\n", ui.Bold("📝 Notes"), n)
+				} else {
+					fmt.Println(ui.Dim(fmt.Sprintf("📝 %d lines of release notes (--notes)", strings.Count(n, "\n")+1)))
+				}
 			}
 			return nil
 		},
 	}
+
+	status.Flags().BoolVar(&showNotes, "notes", false, "print the release notes")
 
 	// ---- hist ----
 	hist := &cobra.Command{
@@ -204,14 +216,14 @@ func (a *app) addHelm(root *cobra.Command) {
 				}
 				rev = revs[i]
 			}
-			if !ui.Confirm(fmt.Sprintf("Roll back %s  rev %d → %d  in %s/%s?", ui.Bold(rel), cur, rev, c.Context, c.Namespace)) {
+			if !ui.Confirm(fmt.Sprintf("⏪ Roll back %s  rev %d → %d  in %s/%s?", ui.Bold(rel), cur, rev, c.Context, c.Namespace)) {
 				return ui.ErrAborted
 			}
-			fmt.Fprintln(os.Stderr, ui.Dim("rolling back…"))
+			fmt.Fprintln(os.Stderr, ui.Dim("⏳ rolling back…"))
 			if err := release.Rollback(c.Context, c.Namespace, rel, rev, !noWait, timeout); err != nil {
 				return err
 			}
-			fmt.Println(ui.Green("✓ rolled back ") + rel + fmt.Sprintf(" to revision %d (now rev %d)", rev, cur+1))
+			fmt.Println("✅ " + ui.Green("rolled back ") + rel + fmt.Sprintf(" to revision %d (now rev %d)", rev, cur+1))
 			return nil
 		},
 	}
@@ -243,7 +255,7 @@ func (a *app) addHelm(root *cobra.Command) {
 				return err
 			}
 			a.forgetReleaseCache()
-			fmt.Println(ui.Green("✓ uninstalled ") + rel)
+			fmt.Println("🧨 " + ui.Green("uninstalled ") + rel)
 			return nil
 		},
 	}
@@ -251,6 +263,18 @@ func (a *app) addHelm(root *cobra.Command) {
 	del.Flags().DurationVar(&delTimeout, "timeout", 10*time.Minute, "wait timeout")
 
 	root.AddCommand(ls, status, hist, vals, man, roll, del)
+}
+
+func statusEmoji(s string) string {
+	switch {
+	case s == "deployed":
+		return "✅"
+	case s == "failed":
+		return "❌"
+	case strings.HasPrefix(s, "pending"), s == "uninstalling":
+		return "⏳"
+	}
+	return ""
 }
 
 func historyRows(h []*release.Release) [][]string {

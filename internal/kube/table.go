@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 
@@ -178,6 +179,21 @@ func (c *Client) Tables(ctx context.Context, rs []Resource, selectors []string) 
 		}
 	}
 	return out, nil
+}
+
+// SortRows orders every table's rows by object name (stable).
+func SortRows(ts []*Table) []*Table {
+	for _, t := range ts {
+		sort.SliceStable(t.Rows, func(i, j int) bool { return rowName(t.Rows[i]) < rowName(t.Rows[j]) })
+	}
+	return ts
+}
+
+func rowName(r metav1.TableRow) string {
+	if len(r.Cells) > 0 {
+		return fmt.Sprint(r.Cells[0])
+	}
+	return ""
 }
 
 // RowMeta extracts object metadata from a Table row (requested via includeObject=Metadata).

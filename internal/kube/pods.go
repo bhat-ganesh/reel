@@ -42,9 +42,7 @@ func (c *Client) Pods(ctx context.Context, selectors []string) ([]corev1.Pod, er
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].CreationTimestamp.Before(&out[j].CreationTimestamp)
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
