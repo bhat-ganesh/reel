@@ -60,9 +60,9 @@ same `client-go` that kubectl uses.
 
    Objects that map to nothing are leftovers.
 4. **Unlabelled manifest objects** (e.g. CronJobs inside a `CronJobList`) are fetched by `metadata.name`, in parallel.
-5. **Pick the target.** Default: root named exactly `<release>`. With `[part]`: root `<release>-<part>`, or root `<part>`, or component label `<part>`. Hidden roots are listed as "also in this release". If nothing is named `<release>`, show the whole release.
+5. **Pick what to show.** Default: every object with a root, i.e. the whole release. `[part]` narrows to root `<release>-<part>`, root `<part>`, or component label `<part>`. Finished runs (Succeeded pods, complete Jobs) are hidden unless you pass `--finished`. Old ReplicaSets scaled to 0 are hidden unless you pass `-o`.
 
-`-e/--everything` keeps the whole release plus labelled leftovers. Old ReplicaSets scaled to 0 are hidden unless you pass `-o` or `-e`. If the name isn't a Helm release, reel falls back to labels and says so.
+`-e/--everything` adds finished runs and labelled leftovers. If the name isn't a Helm release, reel falls back to labels and says so.
 
 Release argument: a name, `.` (the current git branch slug, trimmed down to
 the longest prefix that matches a release, since names are often truncated),

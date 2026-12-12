@@ -24,6 +24,7 @@ type app struct {
 	context    string
 	namespace  string
 	everything bool
+	finished   bool
 	client     *kube.Client
 }
 
@@ -44,10 +45,10 @@ func Execute(version string) int {
 <release> can be a name, "." (fuzzy-match your current git branch), or omitted
 for a fuzzy picker.
 
-By default you get what's NAMED like the release (e.g. deploy/api and its pods),
-not every part of an umbrella chart. Pick another part with [part]
-("reel logs api worker" → api-worker, or a component label), or -e for the
-whole release plus anything carrying its labels.
+By default you get everything the release owns (its Helm manifest and what that
+creates), minus finished cronjob runs (--finished shows them). Narrow to one
+part with [part] ("reel logs api worker" → api-worker, or a component label).
+-e adds leftovers from old revisions that still carry the release's labels.
 
 Cluster/namespace: -C/--context and -n on any command; otherwise
 $REEL_CONTEXT/$REEL_NAMESPACE, then config, then your kubeconfig's current
@@ -61,7 +62,8 @@ context and namespace.`,
 	}
 	root.PersistentFlags().StringVarP(&a.context, "context", "C", firstNonEmpty(os.Getenv("REEL_CONTEXT"), cfg.Context), "kube context (default: your kubeconfig's current context)")
 	root.PersistentFlags().StringVarP(&a.namespace, "namespace", "n", firstNonEmpty(os.Getenv("REEL_NAMESPACE"), cfg.Namespace), "namespace (default: the current context's namespace)")
-	root.PersistentFlags().BoolVarP(&a.everything, "everything", "e", false, "the whole release (all parts) plus anything carrying its labels")
+	root.PersistentFlags().BoolVar(&a.finished, "finished", false, "include finished cronjob/job runs (Completed pods, complete Jobs)")
+	root.PersistentFlags().BoolVarP(&a.everything, "everything", "e", false, "everything: finished runs plus leftovers that still carry the release's labels")
 
 	root.AddGroup(&cobra.Group{ID: "kube", Title: "Kubernetes:"}, &cobra.Group{ID: "helm", Title: "Helm:"})
 	a.addKube(root)

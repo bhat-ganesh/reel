@@ -46,6 +46,7 @@ func (a *app) addKube(root *cobra.Command) {
 			if err != nil {
 				return err
 			}
+			tables = sc.dropFinishedRows(tables)
 			owned := sc.owned
 			if !wide && !a.everything {
 				tables = hideIdleReplicaSets(tables)
@@ -95,8 +96,8 @@ func (a *app) addKube(root *cobra.Command) {
 				if _, err := sc.wait(); err != nil {
 					return err
 				}
-				sc.others = map[string]int{}
-				tables = sc.filterTables(tables)
+				sc.others, sc.hiddenDone = map[string]int{}, 0
+				tables = sc.dropFinishedRows(sc.filterTables(tables))
 				if watch {
 					fmt.Print("\x1b[H\x1b[2J")
 					fmt.Println(ui.Dim(fmt.Sprintf("%s  %s/%s  every 2s, Ctrl-C to stop", time.Now().Format("15:04:05"), c.Context, c.Namespace)))

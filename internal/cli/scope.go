@@ -19,30 +19,28 @@ import (
 
 // scope decides which labelled objects to show for `reel <cmd> <release> [part]`.
 //
-//   - default: things NAMED like the target (the release, or "<release>-<part>"),
-//     plus what they create (rs/pods, cronjob jobs, sts pvcs). An umbrella release
-//     like "api" shows deploy/api and its pods, not api-worker or 30 cronjobs.
-//   - [part]: "<release>-<part>", the part's own name, or the component label.
-//   - -e/--everything: the whole release (manifest-owned) plus anything carrying
-//     its labels (leftovers from old revisions).
+//   - default: everything the release owns (its Helm manifest + what those objects
+//     create: rs/pods, cronjob jobs, sts pvcs), minus finished cronjob runs.
+//     Leftovers from old revisions that still carry the labels are excluded.
+//   - [part]: narrow to "<release>-<part>", the part's own name, or a component label.
+//   - --finished: include Completed pods / complete Jobs.
+//   - -e/--everything: all of the above plus labelled leftovers.
 //
-// Ownership comes from the release's Helm manifest, loaded in parallel with the
-// label queries, so this adds no round trip. If nothing is named like the
-// release, reel falls back to the whole release and says so.
+// Ownership comes from the manifest, loaded in parallel with the label queries.
 type scope struct {
 	rel, part, compLabel string
-	all                  bool
+	all, finished        bool
+	hiddenDone           int // finished pods/jobs hidden
 
 	done  chan struct{}
 	owned *release.Owned
 	err   error
 
-	fellBack bool
-	others   map[string]int // other parts of the release we hid: root -> objects
+	others map[string]int // parts not matching [part]: root -> objects
 }
 
 func (a *app) startScope(ctx context.Context, c *kube.Client, rel, part string) *scope {
-	s := &scope{rel: rel, part: part, compLabel: a.cfg.ComponentLabel, all: a.everything, done: make(chan struct{}), others: map[string]int{}}
+	s := &scope{rel: rel, part: part, compLabel: a.cfg.ComponentLabel, all: a.everything, finished: a.finished || a.everything, done: make(chan struct{}), others: map[string]int{}}
 	go func() {
 		defer close(s.done)
 		r, err := release.Latest(ctx, c, rel)
@@ -77,7 +75,6 @@ func (s *scope) filter(objs []obj) []bool {
 	}
 	roots := make([]string, len(objs))
 	owned := make([]bool, len(objs))
-	found := false
 	for i, o := range objs {
 		roots[i], owned[i] = s.owned.Root(o.kind, o.meta.Name, o.meta.Labels, o.meta.OwnerReferences)
 		switch {
@@ -86,12 +83,6 @@ func (s *scope) filter(objs []obj) []bool {
 		case owned[i]:
 			keep[i] = s.matches(roots[i], o.meta.Labels)
 		}
-		found = found || keep[i]
-	}
-	if !found && s.part == "" && !s.all { // chart doesn't name things after the release
-		s.fellBack = true
-		copy(keep, owned)
-		return keep
 	}
 	for i := range objs {
 		if owned[i] && !keep[i] {
@@ -103,7 +94,7 @@ func (s *scope) filter(objs []obj) []bool {
 
 func (s *scope) matches(root string, labels map[string]string) bool {
 	if s.part == "" {
-		return root == s.rel
+		return true
 	}
 	return root == s.rel+"-"+s.part || root == s.part || labels[s.compLabel] == s.part
 }
@@ -162,21 +153,79 @@ func (s *scope) parts() []string {
 }
 
 func (s *scope) printHint() {
-	msg := ""
-	switch {
-	case s.fellBack:
-		msg = fmt.Sprintf("nothing is named %q, so this is the whole release", s.rel)
-	case len(s.others) > 0:
-		parts, more := s.parts(), ""
-		if len(parts) > 8 {
-			more = fmt.Sprintf(" +%d more", len(parts)-8)
-			parts = parts[:8]
-		}
-		msg = fmt.Sprintf("also in this release: %s%s\n   → add a part (reel <cmd> %s %s) or use -e for everything", strings.Join(parts, ", "), more, s.rel, parts[0])
-	default:
-		return
+	if s.hiddenDone > 0 {
+		fmt.Fprintln(os.Stderr, "\n"+ui.Dim(fmt.Sprintf("➕ %d finished (cronjob/job runs) hidden, --finished to show", s.hiddenDone)))
 	}
-	fmt.Fprintln(os.Stderr, "\n"+ui.Dim("➕ "+msg))
+}
+
+// done reports a finished pod (Succeeded) or Job (complete).
+func podDone(p *corev1.Pod) bool { return p.Status.Phase == corev1.PodSucceeded }
+
+func (s *scope) dropFinishedPods(ps []corev1.Pod) []corev1.Pod {
+	if s.finished {
+		return ps
+	}
+	out := ps[:0]
+	for i := range ps {
+		if podDone(&ps[i]) {
+			s.hiddenDone++
+			continue
+		}
+		out = append(out, ps[i])
+	}
+	return out
+}
+
+// dropFinishedRows hides Completed pods and complete Jobs in server tables.
+func (s *scope) dropFinishedRows(ts []*kube.Table) []*kube.Table {
+	if s.finished {
+		return ts
+	}
+	var out []*kube.Table
+	for _, t := range ts {
+		if t.Resource.Obj != "pod" && t.Resource.Obj != "job" {
+			out = append(out, t)
+			continue
+		}
+		status, compl := -1, -1
+		for i, c := range t.Columns {
+			switch strings.ToLower(c.Name) {
+			case "status":
+				status = i
+			case "completions":
+				compl = i
+			}
+		}
+		rows := t.Rows[:0:0]
+		for _, r := range t.Rows {
+			cell := func(i int) string {
+				if i >= 0 && i < len(r.Cells) {
+					return fmt.Sprint(r.Cells[i])
+				}
+				return ""
+			}
+			done := false
+			switch t.Resource.Obj {
+			case "pod":
+				done = cell(status) == "Completed"
+			case "job":
+				var a, b int
+				st := cell(status)
+				if n, _ := fmt.Sscanf(cell(compl), "%d/%d", &a, &b); st == "Complete" || (st == "" && n == 2 && a == b && b > 0) {
+					done = true
+				}
+			}
+			if done {
+				s.hiddenDone++
+				continue
+			}
+			rows = append(rows, r)
+		}
+		if len(rows) > 0 {
+			out = append(out, &kube.Table{Resource: t.Resource, Columns: t.Columns, Rows: rows})
+		}
+	}
+	return out
 }
 
 // noneErr explains an empty result.
@@ -197,7 +246,7 @@ func (a *app) releasePods(ctx context.Context, c *kube.Client, rel, part string)
 	if _, err := sc.wait(); err != nil {
 		return nil, nil, err
 	}
-	return sc.filterPods(ps), sc, nil
+	return sc.dropFinishedPods(sc.filterPods(ps)), sc, nil
 }
 
 func (a *app) where(c *kube.Client, rel, part string) {
@@ -208,6 +257,8 @@ func (a *app) where(c *kube.Client, rel, part string) {
 	mode := ""
 	if a.everything {
 		mode = ui.Yellow("  (everything)")
+	} else if a.finished {
+		mode = ui.Yellow("  (+finished)")
 	}
 	fmt.Fprintln(os.Stderr, "📍 "+ui.Cyan(c.Context)+ui.Dim(" › ")+ui.Magenta(c.Namespace)+ui.Dim(" › ")+target+mode)
 }

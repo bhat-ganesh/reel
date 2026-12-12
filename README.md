@@ -64,22 +64,20 @@ source <(reel completion zsh)    # or bash / fish
 
 `[part]` picks a part of an umbrella release: `reel logs my-app worker` → `my-app-worker`. It also works with the part's full name or its component label (`web`).
 
-### 🎯 Exact by default
+### 🎯 What counts as "the release"
 
-`reel logs my-app` means **the thing called `my-app`**: `deploy/my-app` and its pods. You don't get 30 cronjobs, a worker and a sidecar chart just because they live in the same umbrella release.
+**Everything the release owns**: web, workers, sidecar charts, its databases, its cronjobs. It's what `helm` deployed, worked out from the release's own **Helm manifest** plus owner references (pod → ReplicaSet → Deployment, Job → CronJob, PVC → StatefulSet).
 
 ```console
-$ reel rel my-app            # what's named my-app (+ its pods, ReplicaSets…)
-$ reel rel my-app worker     # the my-app-worker part
-$ reel rel -e my-app         # the WHOLE release, plus labelled leftovers 🧹
+$ reel pods my-app            # all of my-app's pods
+$ reel logs my-app worker     # just the my-app-worker part (or a component label)
+$ reel pods my-app --finished # include Completed cronjob runs
+$ reel rel -e my-app          # everything, incl. leftovers from old revisions 🧹
 ```
 
-reel tells you what else is there:
-```
-➕ also in this release: worker, scheduler, nightly-report, redis +4 more
-```
-
-Under the hood, ownership comes from the release's own **Helm manifest** plus owner references (pod → ReplicaSet → Deployment, Job → CronJob, PVC → StatefulSet), not from labels alone. Labels over-match: leftovers from old revisions look identical. If a chart doesn't name anything after the release, you get the whole release and a note saying so.
+- **Finished cronjob/job runs** (Completed pods, complete Jobs) are hidden by default, with a one-line count. Failed ones stay visible.
+- **Leftovers** that still carry the release's labels but aren't in its manifest any more are left out. Labels alone over-match; `-e` brings them back.
+- **Not a Helm release?** reel falls back to the label selectors and tells you.
 
 ### 🗺️ Which cluster / namespace?
 
