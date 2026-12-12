@@ -79,3 +79,22 @@ Cluster namespace with **481 releases**, release `<release>`, 5 runs each (after
 - **The token cache matters.** Each `kubectl`/`helm` run calls `aws eks get-token` (~300–600 ms), and reel reuses a cached token. With the cache off (`REEL_NO_TOKEN_CACHE=1`), reel is still ~2× faster than kubectl, thanks to parallel requests and no API discovery.
 - **Peak RAM** includes the auth plugin child process (`aws` is ~70 MB of Python), which is why so many rows show the same number.
 - **k9s / Headlamp** aren't in the table because they're interactive. On this namespace they take tens of seconds to become usable, since they list and watch the whole namespace.
+
+## 📈 The bigger the cluster, the bigger the gap
+
+`helm list` downloads and decodes every release in the namespace; reel lists only the labels Helm already
+writes on its storage secrets. So helm's time and memory grow with the namespace, and reel's barely move.
+
+Measured on a throwaway local [kind](https://kind.sigs.k8s.io/) cluster (same laptop, same method for both tools:
+[hyperfine](https://github.com/sharkdp/hyperfine), 1 warm-up + 10 runs, `helm list --max 0` vs `reel ls`, output to a pipe).
+Every release is a tiny chart that carries ~100 KB of files (releases store their whole chart, so real ones are no lighter).
+
+| releases in the namespace | `helm list --max 0` | helm peak RAM | `reel ls` | reel peak RAM |
+|---:|---:|---:|---:|---:|
+| 160 | 0.79 s ± 0.28 | 124 MB | 0.037 s ± 0.002 | 41 MB |
+| 518 | 2.91 s ± 1.21 | 295 MB | 0.037 s ± 0.002 | 42 MB |
+| 986 | 4.64 s ± 1.51 | 453 MB | 0.055 s ± 0.027 | 43 MB |
+
+helm's spread is wide on this single-node test cluster (3.3 to 7.9 s at 986 releases); reel stays flat. On a real EKS namespace with fatter releases the gap is larger still
+(481 releases: 5.0 s and 1.3 GB for helm, above).
+

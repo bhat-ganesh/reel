@@ -8,6 +8,12 @@
 [![release](https://img.shields.io/github/v/release/bhat-ganesh/reel?sort=semver)](https://github.com/bhat-ganesh/reel/releases)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
+<br>
+
+[![reel in action: helm list vs reel ls, the scaling chart, rel, and colorful logs](docs/demo.gif)](docs/reel-demo.mp4)
+
+<sub>▶️ 22-second teaser · [watch the full 70-second film, with music](docs/reel-demo.mp4) · it runs on a throwaway local cluster with invented releases</sub>
+
 </div>
 
 You're on a shared cluster. The namespace has **500 Helm releases** in it.
@@ -41,6 +47,8 @@ Benchmarked with [hyperfine](https://github.com/sharkdp/hyperfine) on a real sha
 | k9s / Headlamp on this namespace | | tens of seconds 🐌☕ | |
 
 Full tables, memory use and a script to reproduce on your own cluster: **[BENCHMARKS.md](BENCHMARKS.md)**.
+
+📈 **The bigger the cluster, the bigger the gap.** `helm list` reads every release, so it slows down (and eats RAM) as the namespace grows. reel only reads the labels, so it barely notices: on a local test cluster, **0.8 s → 4.6 s** for helm and **0.04 s → 0.06 s** for reel going from 160 to 986 releases. [Details](BENCHMARKS.md#-the-bigger-the-cluster-the-bigger-the-gap).
 
 How it's done is in [DESIGN.md](DESIGN.md). Short version: it skips work 🦥 (only reads metadata, does no API discovery, reuses cached auth tokens) and runs every request in parallel 🐙.
 
