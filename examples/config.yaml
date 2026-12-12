@@ -11,8 +11,9 @@ selectors:
   - app.kubernetes.io/instance={release}
   - release={release}
 
-# Label the optional [part] argument also matches (`reel logs my-app web`).
-componentLabel: app.kubernetes.io/component
+# Extra label key the optional [part] argument matches (`reel logs my-app web`).
+# `component` and `app.kubernetes.io/component` are always checked, so most setups can skip this.
+# componentLabel: tier
 
 # Extra types for `reel rel` (group/version/resource; core = v1/<resource>).
 # Types the cluster doesn't have are skipped silently.

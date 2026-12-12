@@ -136,7 +136,7 @@ Rollback and uninstall run through the official Helm SDK, so hooks, waits and ne
 ```yaml
 # context: my-review-cluster   # only to pin one instead of using kubeconfig's current
 
-componentLabel: component      # label that [part] also matches
+componentLabel: tier           # extra label key [part] matches (it already checks `component` and `app.kubernetes.io/component`)
 
 resources:                     # extra CRDs for `reel rel`
   - gateway.envoyproxy.io/v1alpha1/backendtrafficpolicies

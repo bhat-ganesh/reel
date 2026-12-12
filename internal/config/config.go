@@ -7,6 +7,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"sigs.k8s.io/yaml"
@@ -31,7 +32,8 @@ type Config struct {
 	// label conventions (and their sub-charts) are all covered.
 	Selectors []string `json:"selectors"`
 
-	// ComponentLabel is the label used by the optional [component] argument.
+	// ComponentLabel is an extra label key that [part] also matches. The two common
+	// conventions ("app.kubernetes.io/component" and "component") are always checked.
 	ComponentLabel string `json:"componentLabel"`
 
 	// Resources are extra types for `reel rel`, as group/version/resource
@@ -68,21 +70,24 @@ func Load() (*Config, error) {
 	if len(c.Selectors) == 0 {
 		c.Selectors = []string{"app.kubernetes.io/instance={release}", "release={release}"}
 	}
-	if c.ComponentLabel == "" {
-		c.ComponentLabel = "app.kubernetes.io/component"
-	}
 	return c, nil
 }
 
-// SelectorsFor returns the label selectors for a release, optionally narrowed to a component.
-func (c *Config) SelectorsFor(release, component string) []string {
+// SelectorsFor returns the label selectors that find a release's objects.
+func (c *Config) SelectorsFor(release string) []string {
 	out := make([]string, 0, len(c.Selectors))
 	for _, s := range c.Selectors {
-		s = strings.ReplaceAll(s, "{release}", release)
-		if component != "" {
-			s += "," + c.ComponentLabel + "=" + component
-		}
-		out = append(out, s)
+		out = append(out, strings.ReplaceAll(s, "{release}", release))
 	}
 	return out
+}
+
+// ComponentLabels are the label keys [part] is matched against: the standard one, the
+// short "component" some charts use, and the configured extra key (if any).
+func (c *Config) ComponentLabels() []string {
+	keys := []string{"app.kubernetes.io/component", "component"}
+	if c.ComponentLabel != "" && !slices.Contains(keys, c.ComponentLabel) {
+		keys = append(keys, c.ComponentLabel)
+	}
+	return keys
 }

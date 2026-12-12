@@ -28,9 +28,10 @@ import (
 //
 // Ownership comes from the manifest, loaded in parallel with the label queries.
 type scope struct {
-	rel, part, compLabel string
-	all, finished        bool
-	hiddenDone           int // finished pods/jobs hidden
+	rel, part     string
+	compLabels    []string
+	all, finished bool
+	hiddenDone    int // finished pods/jobs hidden
 
 	done  chan struct{}
 	owned *release.Owned
@@ -40,7 +41,7 @@ type scope struct {
 }
 
 func (a *app) startScope(ctx context.Context, c *kube.Client, rel, part string) *scope {
-	s := &scope{rel: rel, part: part, compLabel: a.cfg.ComponentLabel, all: a.everything, finished: a.finished || a.everything, done: make(chan struct{}), others: map[string]int{}}
+	s := &scope{rel: rel, part: part, compLabels: a.cfg.ComponentLabels(), all: a.everything, finished: a.finished || a.everything, done: make(chan struct{}), others: map[string]int{}}
 	go func() {
 		defer close(s.done)
 		r, err := release.Latest(ctx, c, rel)
@@ -69,7 +70,7 @@ func (s *scope) filter(objs []obj) []bool {
 	keep := make([]bool, len(objs))
 	if s.owned == nil { // not a Helm release: label matches (+ component) only
 		for i, o := range objs {
-			keep[i] = s.part == "" || o.meta.Labels[s.compLabel] == s.part
+			keep[i] = s.part == "" || s.hasComponent(o.meta.Labels)
 		}
 		return keep
 	}
@@ -92,11 +93,21 @@ func (s *scope) filter(objs []obj) []bool {
 	return keep
 }
 
+// hasComponent: does any component label key on the object equal the requested part?
+func (s *scope) hasComponent(labels map[string]string) bool {
+	for _, k := range s.compLabels {
+		if labels[k] == s.part {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *scope) matches(root string, labels map[string]string) bool {
 	if s.part == "" {
 		return true
 	}
-	return root == s.rel+"-"+s.part || root == s.part || labels[s.compLabel] == s.part
+	return root == s.rel+"-"+s.part || root == s.part || s.hasComponent(labels)
 }
 
 func (s *scope) filterTables(ts []*kube.Table) []*kube.Table {
@@ -245,7 +256,7 @@ func (s *scope) noneErr(what string) error {
 // releasePods lists the pods in scope (release [part]).
 func (a *app) releasePods(ctx context.Context, c *kube.Client, rel, part string) ([]corev1.Pod, *scope, error) {
 	sc := a.startScope(ctx, c, rel, part)
-	ps, err := c.Pods(ctx, a.cfg.SelectorsFor(rel, ""))
+	ps, err := c.Pods(ctx, a.cfg.SelectorsFor(rel))
 	if err != nil {
 		return nil, nil, err
 	}

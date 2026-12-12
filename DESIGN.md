@@ -60,7 +60,7 @@ same `client-go` that kubectl uses.
 
    Objects that map to nothing are leftovers.
 4. **Unlabelled manifest objects** (e.g. CronJobs inside a `CronJobList`) are fetched by `metadata.name`, in parallel.
-5. **Pick what to show.** Default: every object with a root, i.e. the whole release. `[part]` narrows to root `<release>-<part>`, root `<part>`, or component label `<part>`. Finished runs (Succeeded pods, complete Jobs) are hidden unless you pass `--finished`. Old ReplicaSets scaled to 0 are hidden unless you pass `-o`.
+5. **Pick what to show.** Default: every object with a root, i.e. the whole release. `[part]` narrows to root `<release>-<part>`, root `<part>`, or a component label (`component` or `app.kubernetes.io/component`) equal to `<part>`. Finished runs (Succeeded pods, complete Jobs) are hidden unless you pass `--finished`. Old ReplicaSets scaled to 0 are hidden unless you pass `-o`.
 
 `-e/--everything` adds finished runs and labelled leftovers. If the name isn't a Helm release, reel falls back to labels and says so.
 

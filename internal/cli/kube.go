@@ -52,7 +52,7 @@ func (a *app) addKube(root *cobra.Command) {
 			}
 			if len(tables) == 0 {
 				if owned == nil {
-					return fmt.Errorf("nothing found for %q in %s/%s (selectors: %s)", rel, c.Context, c.Namespace, strings.Join(a.cfg.SelectorsFor(rel, ""), " | "))
+					return fmt.Errorf("nothing found for %q in %s/%s (selectors: %s)", rel, c.Context, c.Namespace, strings.Join(a.cfg.SelectorsFor(rel), " | "))
 				}
 				return sc.noneErr("resources")
 			}
@@ -82,7 +82,7 @@ func (a *app) addKube(root *cobra.Command) {
 				return err
 			}
 			podRes := []kube.Resource{kube.DefaultResources[0]}
-			sel := a.cfg.SelectorsFor(rel, "")
+			sel := a.cfg.SelectorsFor(rel)
 			sc := a.startScope(ctx, c, rel, part) // loads in parallel with the first pod list
 			for {
 				tables, err := c.Tables(ctx, podRes, sel)
@@ -479,7 +479,7 @@ func (a *app) scopedTables(ctx context.Context, c *kube.Client, rel, part string
 		return nil, nil, err
 	}
 	sc := a.startScope(ctx, c, rel, part)
-	tables, err := c.Tables(ctx, rs, a.cfg.SelectorsFor(rel, ""))
+	tables, err := c.Tables(ctx, rs, a.cfg.SelectorsFor(rel))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -911,7 +911,7 @@ func (a *app) portForward(ctx context.Context, c *kube.Client, rel string, want,
 	}
 	var svcs []corev1.Service
 	seen := map[types.UID]bool{}
-	for _, s := range a.cfg.SelectorsFor(rel, "") {
+	for _, s := range a.cfg.SelectorsFor(rel) {
 		l, err := c.CS.CoreV1().Services(c.Namespace).List(ctx, metav1.ListOptions{LabelSelector: s})
 		if err != nil {
 			return err
@@ -1010,7 +1010,7 @@ func (a *app) restart(ctx context.Context, c *kube.Client, rel, part string) err
 	}
 	var ts []target
 	seen := map[string]bool{}
-	for _, s := range a.cfg.SelectorsFor(rel, "") {
+	for _, s := range a.cfg.SelectorsFor(rel) {
 		dl, err := c.CS.AppsV1().Deployments(c.Namespace).List(ctx, metav1.ListOptions{LabelSelector: s})
 		if err != nil {
 			return err
