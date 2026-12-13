@@ -190,6 +190,7 @@ func (a *app) addKube(root *cobra.Command) {
 
 	// ---- exec ----
 	var execCtr string
+	var noTTY bool
 	execCmd := &cobra.Command{
 		Use: "exec [release] [part] [-- command...]", Aliases: []string{"x", "sh"}, GroupID: "kube",
 		Short: "Shell (or command) in a pod",
@@ -216,10 +217,11 @@ func (a *app) addKube(root *cobra.Command) {
 				return err
 			}
 			fmt.Fprintln(os.Stderr, ui.Dim("🐚 "+pod.Name+" ("+ctr+")"))
-			return c.Exec(ctx, pod.Name, ctr, command)
+			return c.Exec(ctx, pod.Name, ctr, command, !noTTY)
 		},
 	}
 	execCmd.Flags().StringVarP(&execCtr, "container", "c", "", "container name")
+	execCmd.Flags().BoolVarP(&noTTY, "no-tty", "T", false, "don't allocate a terminal (for commands that just print; more reliable for big output)")
 
 	// ---- desc ----
 	desc := &cobra.Command{
@@ -426,7 +428,7 @@ func (a *app) addCustom(root *cobra.Command) {
 					}
 				}
 				fmt.Fprintln(os.Stderr, ui.Dim(fmt.Sprintf("🎣 %s → %s/%s (%s)", name, c.Namespace, pod.Name, ctr)))
-				return c.Exec(ctx, pod.Name, ctr, append(append([]string{}, cc.Command...), extra...))
+				return c.Exec(ctx, pod.Name, ctr, append(append([]string{}, cc.Command...), extra...), cc.TTY == nil || *cc.TTY)
 			},
 		}
 		cmd.Flags().BoolVar(&pick, "pick", false, "pick the pod instead of using the first running one")

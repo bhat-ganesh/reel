@@ -109,7 +109,7 @@ Every command has a short alias, shown after the `·` and in `reel help`: `reel 
 | `reel rel [rel] [part]` · `r` | the release's resources: pods, svc, deploys, jobs, ingresses, HTTPRoutes, secrets… (`-o` adds wide columns + idle ReplicaSets) |
 | `reel pods [rel] [part]` · `p` | its pods, wide. `-w` refreshes them live 👀 |
 | `reel logs [rel] [part]` · `l` | pick a pod and follow it. `-a` streams **all** pods with colored prefixes, `-p` shows the previous crash 💥, plus `--since 10m` and `--tail N` |
-| `reel exec [rel] [part] [-- cmd]` · `x` | open a shell (bash if it's there), or run a command |
+| `reel exec [rel] [part] [-- cmd]` · `x` | open a shell (bash if it's there), or run a command. `-T` skips the terminal for commands that just print (more reliable for big output) |
 | `reel desc [rel] [part]` · `d` | a compact pod summary: containers, states, last crash, resources, events. `-e` gives the full `kubectl describe` 🔍 |
 | `reel ev [rel]` · `e` | recent events for the release's objects (`-W` for warnings only) |
 | `reel pf [rel] [port]` · `f` | port-forward to one of its services 🔌 (`-l` sets the local port) |
@@ -149,6 +149,8 @@ commands:                      # → `reel rails my-app`  🚂
 ```
 
 Every option is in [`examples/config.yaml`](examples/config.yaml).
+
+> 💡 A shortcut that only prints something (like `printenv`) should say `tty: false`. A terminal-less exec is more reliable for large or fast output; shells and consoles keep the default.
 
 ## 🤔 FAQ
 

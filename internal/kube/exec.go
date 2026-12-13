@@ -13,17 +13,24 @@ import (
 	"k8s.io/streaming/pkg/httpstream"
 )
 
-// Exec runs cmd in a pod container, with a raw TTY when stdin is a terminal.
-func (c *Client) Exec(ctx context.Context, pod, container string, cmd []string) error {
+// Exec runs cmd in a pod container. With wantTTY and a terminal on both ends it allocates a
+// raw TTY (shells, consoles); otherwise it runs like `kubectl exec` without -t. Stdin is only
+// attached when it can matter: a TTY session, or real piped/redirected data (echo x | ...).
+//
+// Why not always a TTY: on EKS a TTY exec of a command with large, fast output loses the end of
+// the output or fails with "next reader: unexpected EOF" (kubectl -it does the same; plain exec is
+// clean), and an stdin that is already closed (/dev/null) cuts the output short.
+func (c *Client) Exec(ctx context.Context, pod, container string, cmd []string, wantTTY bool) error {
 	stdinFd := int(os.Stdin.Fd())
-	tty := term.IsTerminal(stdinFd) && term.IsTerminal(int(os.Stdout.Fd()))
+	tty := wantTTY && term.IsTerminal(stdinFd) && term.IsTerminal(int(os.Stdout.Fd()))
+	useStdin := tty || stdinHasData()
 
 	req := c.CS.CoreV1().RESTClient().Post().
 		Resource("pods").Namespace(c.Namespace).Name(pod).SubResource("exec").
 		VersionedParams(&corev1.PodExecOptions{
 			Container: container,
 			Command:   cmd,
-			Stdin:     true,
+			Stdin:     useStdin,
 			Stdout:    true,
 			Stderr:    !tty,
 			TTY:       tty,
@@ -42,7 +49,10 @@ func (c *Client) Exec(ctx context.Context, pod, container string, cmd []string) 
 		return err
 	}
 
-	opts := remotecommand.StreamOptions{Stdin: os.Stdin, Stdout: os.Stdout, Tty: tty}
+	opts := remotecommand.StreamOptions{Stdout: os.Stdout, Tty: tty}
+	if useStdin {
+		opts.Stdin = os.Stdin
+	}
 	if !tty {
 		opts.Stderr = os.Stderr
 		return ex.StreamWithContext(ctx, opts)
@@ -100,3 +110,14 @@ func (q *sizeQueue) Next() *remotecommand.TerminalSize {
 }
 
 func (q *sizeQueue) stop() { signal.Stop(q.sig); close(q.done) }
+
+// stdinHasData: is stdin a pipe, socket or file (something to send), as opposed to a terminal
+// (nothing to send unless we're in a TTY session) or /dev/null (already at EOF)?
+func stdinHasData() bool {
+	fi, err := os.Stdin.Stat()
+	if err != nil {
+		return false
+	}
+	m := fi.Mode()
+	return m&(os.ModeNamedPipe|os.ModeSocket) != 0 || m.IsRegular()
+}

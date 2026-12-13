@@ -31,3 +31,8 @@ commands:
     description: psql inside the bundled postgres
     component: postgresql
     command: [psql, -U, postgres]
+  env:
+    description: environment of a web pod
+    component: web
+    command: [printenv]
+    tty: false          # it only prints, so skip the terminal (more reliable for big output)

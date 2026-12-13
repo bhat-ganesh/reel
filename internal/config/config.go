@@ -20,6 +20,9 @@ type Command struct {
 	Component   string   `json:"component"`
 	Container   string   `json:"container"`
 	Command     []string `json:"command"`
+	// TTY defaults to true (shells and consoles need it). Set false for commands that just
+	// print: a terminal-less exec is more reliable for large or fast output.
+	TTY *bool `json:"tty"`
 }
 
 type Config struct {
