@@ -99,7 +99,7 @@ $ reel rel -C prod-cluster -n payments api
 ```
 Without flags, reel uses your **kubeconfig's current context and namespace**, however you set them. Precedence: flags → `REEL_CONTEXT`/`REEL_NAMESPACE` → config → kubeconfig. Every `rel`/`pods` run prints a little `📍 context › namespace › release` line so you always know where you are.
 
-Output is colorized 🌈 when you're in a terminal: statuses, READY counts, restarts, ages, and in **logs**: levels, timestamps and JSON keys, with the text untouched. Piped output is plain by default; `--color=always` keeps color through a pipe, and `NO_COLOR=1` (or `--color=never`) turns it off. Lists are sorted by name, so a release's parts group together. `ls` is newest first, and `hist`/`ev` are chronological. Every command starts with a `📍 context › namespace › release` line on stderr.
+Output is colorized 🌈 when you're in a terminal: statuses, READY counts, restarts, ages, in **logs**: levels, timestamps and JSON keys, and in `vals` / `man`: YAML keys, strings and numbers. The text itself is never touched. Piped output is plain by default; `--color=always` keeps color through a pipe, and `NO_COLOR=1` (or `--color=never`) turns it off. Lists are sorted by name, so a release's parts group together. `ls` is newest first, and `hist`/`ev` are chronological. Every command starts with a `📍 context › namespace › release` line on stderr.
 
 Every command has a short alias, shown after the `·` and in `reel help`: `reel r`, `reel p`, `reel l`, `reel d`… Ctrl-C at any prompt aborts, and a second Ctrl-C force-quits.
 

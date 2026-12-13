@@ -147,7 +147,7 @@ func (a *app) addHelm(root *cobra.Command) {
 			if err != nil {
 				return err
 			}
-			_, err = os.Stdout.Write(b)
+			_, err = os.Stdout.WriteString(ui.YAML(string(b)))
 			return err
 		},
 	}
@@ -170,7 +170,7 @@ func (a *app) addHelm(root *cobra.Command) {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Println(strings.TrimSpace(r.Manifest))
+			_, err = fmt.Println(ui.YAML(strings.TrimSpace(r.Manifest)))
 			return err
 		},
 	}
