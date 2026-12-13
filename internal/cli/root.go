@@ -66,15 +66,11 @@ context and namespace.`,
 	root.PersistentFlags().BoolVar(&a.finished, "finished", false, "include finished cronjob/job runs (Completed pods, complete Jobs)")
 	root.PersistentFlags().BoolVarP(&a.everything, "everything", "e", false, "everything: finished runs plus leftovers that still carry the release's labels")
 
-	root.PersistentFlags().StringVar(&a.colorMode, "color", "auto", "color output: auto, always or never (always keeps color through pipes, e.g. piping into less -R)")
+	root.PersistentFlags().StringVar(&a.colorMode, "color", "auto", "color output: auto, always or never (always keeps color through pipes)")
 	_ = root.RegisterFlagCompletionFunc("color", cobra.FixedCompletions([]string{"auto", "always", "never"}, cobra.ShellCompDirectiveNoFileComp))
 	root.PersistentPreRunE = func(*cobra.Command, []string) error { return ui.SetColor(a.colorMode) }
 
-	// show aliases in help: "rel, r, res   A release's resources…"
-	cobra.AddTemplateFunc("withAliases", func(c *cobra.Command) string {
-		return strings.Join(append([]string{c.Name()}, c.Aliases...), ", ")
-	})
-	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(), "{{rpad .Name .NamePadding }}", "{{rpad (withAliases .) 22}}"))
+	styleHelp(root) // colored help/usage, aliases shown next to command names
 
 	root.AddGroup(&cobra.Group{ID: "kube", Title: "Kubernetes:"}, &cobra.Group{ID: "helm", Title: "Helm:"})
 	a.addKube(root)
