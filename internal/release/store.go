@@ -144,21 +144,34 @@ func History(ctx context.Context, c *kube.Client, name string) ([]*Release, erro
 	}
 	out := make([]*Release, len(revs))
 	errs := make([]error, len(revs))
-	var wg sync.WaitGroup
-	for i, r := range revs {
-		wg.Add(1)
-		go func(i, r int) {
-			defer wg.Done()
-			out[i], errs[i] = Get(ctx, c, name, r)
-		}(i, r)
-	}
-	wg.Wait()
+	forEach(len(revs), historyConcurrency, func(i int) {
+		out[i], errs[i] = Get(ctx, c, name, revs[i])
+	})
 	for _, e := range errs {
 		if e != nil {
 			return nil, e
 		}
 	}
 	return out, nil
+}
+
+// historyConcurrency bounds the parallel revision fetches, so a release with a very long
+// history can't turn into thousands of simultaneous requests.
+const historyConcurrency = 8
+
+// forEach runs fn(0..n-1) with at most limit running at once and waits for all of them.
+func forEach(n, limit int, fn func(i int)) {
+	sem := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(i int) {
+			defer func() { <-sem; wg.Done() }()
+			fn(i)
+		}(i)
+	}
+	wg.Wait()
 }
 
 // decode: secret data -> base64 -> (gzip) -> JSON.

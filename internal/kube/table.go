@@ -93,6 +93,11 @@ func (c *Client) GetTable(ctx context.Context, r Resource, selector, fieldSelect
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json;as=Table;v=v1;g=meta.k8s.io,application/json")
+	if c.Limiter != nil {
+		if err := c.Limiter.Wait(ctx); err != nil {
+			return nil, err
+		}
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err

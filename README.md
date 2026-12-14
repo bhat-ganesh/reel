@@ -158,6 +158,8 @@ Every option is in [`examples/config.yaml`](examples/config.yaml).
 
 **How do I search the logs?** Pipe to grep: `reel logs my-app -a | grep -i error` (log levels are usually uppercase, hence `-i`). Piped output is plain; if you want color through a pipe, add `--color=always` (`reel logs my-app -a --color=always | grep --color=always -i error | less -R`).
 
+**Is it gentle on the cluster?** Yes. reel only reads (plus the changes you confirm), a `rel` is about 40 small requests, and it caps itself at 100 requests/s, 8 revisions at a time for `hist`/`roll`, and 30 followed containers for `logs -a`.
+
 **Where's the auth token cache?** In `~/.cache/reel/tokens`, with mode 0600 and kept only until the token expires. It saves ~300ms of `aws eks get-token` on every run. Turn it off with `REEL_NO_TOKEN_CACHE=1`.
 
 **My chart uses different labels.** Set `selectors:` in the config. Every selector is queried and the results are merged. Objects the manifest owns but that carry no labels at all are fetched by name, so they show up anyway.

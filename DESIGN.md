@@ -31,7 +31,7 @@ same `client-go` that kubectl uses.
 | Technique | Why it matters | Effect |
 |---|---|---|
 | **Read Helm release metadata only** | `helm list` downloads and decodes every release secret (base64 → gzip → JSON). The name, revision and status are already in the secret's labels. reel lists metadata only, with `status!=superseded` filtered on the server | 8.2s → 0.27s |
-| **Parallel fan-out** | `res` sends one request per resource type × label selector, all at once over a single HTTP/2 connection, while the manifest loads alongside. Client-side rate limiting is off | 5.0s → ~0.35s |
+| **Parallel fan-out** | `res` sends one request per resource type × label selector, all at once over a single HTTP/2 connection, while the manifest loads alongside. The client-side rate limit is raised to 100 requests/s (burst 200) rather than removed; revision decoding runs 8 at a time and `logs -a` follows at most 30 containers | 5.0s → ~0.35s |
 | **Server-side tables** | Asks the API server for `as=Table`, the same columns kubectl prints, for built-in types and CRDs alike. reel doesn't ship any printers | less code, CRDs come free |
 | **No API discovery** | Resource types are listed in the code as group/version/resource. A type the cluster doesn't have just returns 404 and is skipped | saves a round trip every run |
 | **Token cache** | Exec credential plugins like `aws eks get-token` take about 300ms per run. reel caches the token (mode 0600, until it expires) and drops it on a 401 | saves ~300ms every run |

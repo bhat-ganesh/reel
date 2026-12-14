@@ -748,12 +748,41 @@ func printTable(w io.Writer, t *kube.Table, wide, prefix bool) {
 	ui.Table(w, rows)
 }
 
+// maxLogStreams bounds how many container log streams are open at once.
+const maxLogStreams = 30
+
+// checkFollowLimit refuses to follow more containers than maxLogStreams at once. Without
+// following, the streams are simply queued, so any number is fine.
+func checkFollowLimit(containers int, follow bool) error {
+	if follow && containers > maxLogStreams {
+		return fmt.Errorf("📛 that would follow %d containers at once (limit %d). Narrow it with a part (reel logs <release> <part> -a), or add --no-follow", containers, maxLogStreams)
+	}
+	return nil
+}
+
 func streamAll(ctx context.Context, c *kube.Client, ps []corev1.Pod, only string, base corev1.PodLogOptions) error {
 	if len(ps) == 0 {
 		return fmt.Errorf("📭 no pods")
 	}
+	type target struct{ pod, ctr string }
+	var ts []target
+	for _, p := range ps {
+		for _, ct := range p.Spec.Containers {
+			if only == "" || ct.Name == only {
+				ts = append(ts, target{p.Name, ct.Name})
+			}
+		}
+	}
+	if len(ts) == 0 {
+		return fmt.Errorf("📭 no container named %q in those pods", only)
+	}
+	if err := checkFollowLimit(len(ts), base.Follow); err != nil {
+		return err
+	}
+
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	sem := make(chan struct{}, maxLogStreams) // only ever blocks for --no-follow on very large releases
 	out := bufio.NewWriterSize(os.Stdout, 64<<10)
 	flush := func() { mu.Lock(); _ = out.Flush(); mu.Unlock() }
 	defer flush()
@@ -767,40 +796,36 @@ func streamAll(ctx context.Context, c *kube.Client, ps []corev1.Pod, only string
 			}
 		}
 	}()
-	for _, p := range ps {
-		for _, ct := range p.Spec.Containers {
-			if only != "" && ct.Name != only {
-				continue
+	for _, t := range ts {
+		opts := base
+		opts.Container = t.ctr
+		prefix := ui.Hashed(t.pod+"/"+t.ctr) + " "
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(pod string) {
+			defer func() { <-sem; wg.Done() }()
+			rc, err := c.CS.CoreV1().Pods(c.Namespace).GetLogs(pod, &opts).Stream(ctx)
+			if err != nil {
+				mu.Lock()
+				_, _ = fmt.Fprintln(out, prefix+ui.Dim(err.Error()))
+				mu.Unlock()
+				return
 			}
-			opts := base
-			opts.Container = ct.Name
-			prefix := ui.Hashed(p.Name+"/"+ct.Name) + " "
-			wg.Add(1)
-			go func(pod string) {
-				defer wg.Done()
-				rc, err := c.CS.CoreV1().Pods(c.Namespace).GetLogs(pod, &opts).Stream(ctx)
-				if err != nil {
-					mu.Lock()
-					_, _ = fmt.Fprintln(out, prefix+ui.Dim(err.Error()))
-					mu.Unlock()
-					return
+			defer func() { _ = rc.Close() }()
+			sc := bufio.NewScanner(rc)
+			sc.Buffer(make([]byte, 64<<10), 4<<20)
+			for sc.Scan() {
+				mu.Lock()
+				_, _ = out.WriteString(prefix)
+				if ui.Color {
+					_, _ = out.WriteString(ui.LogLine(sc.Text()))
+				} else {
+					_, _ = out.Write(sc.Bytes())
 				}
-				defer func() { _ = rc.Close() }()
-				sc := bufio.NewScanner(rc)
-				sc.Buffer(make([]byte, 64<<10), 4<<20)
-				for sc.Scan() {
-					mu.Lock()
-					_, _ = out.WriteString(prefix)
-					if ui.Color {
-						_, _ = out.WriteString(ui.LogLine(sc.Text()))
-					} else {
-						_, _ = out.Write(sc.Bytes())
-					}
-					_ = out.WriteByte('\n')
-					mu.Unlock()
-				}
-			}(p.Name)
-		}
+				_ = out.WriteByte('\n')
+				mu.Unlock()
+			}
+		}(t.pod)
 	}
 	wg.Wait()
 	return nil
