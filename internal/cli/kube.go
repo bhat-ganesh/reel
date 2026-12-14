@@ -69,10 +69,10 @@ func (a *app) addKube(root *cobra.Command) {
 	res.Flags().BoolVarP(&wide, "wide", "o", false, "extra (wide) columns and idle ReplicaSets")
 
 	// ---- pods ----
-	var watch bool
+	var watch, podsWide bool
 	pods := &cobra.Command{
 		Use: "pods [release] [part]", Aliases: []string{"p"}, GroupID: "kube",
-		Short: "Pods of a release (wide), -w to watch",
+		Short: "Pods of a release, -w to watch, -o for wide",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -81,6 +81,7 @@ func (a *app) addKube(root *cobra.Command) {
 			if err != nil {
 				return err
 			}
+			wide := podsWide
 			podRes := []kube.Resource{kube.DefaultResources[0]}
 			sel := a.cfg.SelectorsFor(rel)
 			sc := a.startScope(ctx, c, rel, part) // loads in parallel with the first pod list
@@ -104,7 +105,7 @@ func (a *app) addKube(root *cobra.Command) {
 					}
 					fmt.Println("📭 no pods")
 				} else {
-					printTable(os.Stdout, tables[0], true, false)
+					printTable(os.Stdout, tables[0], wide, false)
 				}
 				if !watch {
 					sc.printHint()
@@ -119,6 +120,7 @@ func (a *app) addKube(root *cobra.Command) {
 		},
 	}
 	pods.Flags().BoolVarP(&watch, "watch", "w", false, "refresh every 2s")
+	pods.Flags().BoolVarP(&podsWide, "wide", "o", false, "extra columns (IP, NODE, ...)")
 
 	// ---- logs ----
 	var (
