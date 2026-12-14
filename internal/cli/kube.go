@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -85,6 +86,9 @@ func (a *app) addKube(root *cobra.Command) {
 			podRes := []kube.Resource{kube.DefaultResources[0]}
 			sel := a.cfg.SelectorsFor(rel)
 			sc := a.startScope(ctx, c, rel, part) // loads in parallel with the first pod list
+			first := true
+			var seen map[string]string // pod -> state signature of the previous frame
+			changed := map[string]bool{}
 			for {
 				tables, err := c.Tables(ctx, podRes, sel)
 				if err != nil {
@@ -95,17 +99,29 @@ func (a *app) addKube(root *cobra.Command) {
 				}
 				sc.others, sc.hiddenDone = map[string]int{}, 0
 				tables = kube.SortRows(sc.dropFinishedRows(sc.filterTables(tables)))
+				var out io.Writer = os.Stdout
+				var frame bytes.Buffer
 				if watch {
-					fmt.Print("\x1b[H\x1b[2J")
-					fmt.Println(ui.Dim(fmt.Sprintf("%s  %s/%s  every 2s, Ctrl-C to stop", time.Now().Format("15:04:05"), c.Context, c.Namespace)))
+					out = &frame
+					fmt.Fprintln(out, ui.Dim(fmt.Sprintf("%s  %s/%s  every 2s, Ctrl-C to stop", time.Now().Format("15:04:05"), c.Context, c.Namespace)))
 				}
 				if len(tables) == 0 {
 					if !watch && part != "" {
 						return sc.noneErr("pods")
 					}
-					fmt.Println("📭 no pods")
+					fmt.Fprintln(out, "📭 no pods")
 				} else {
-					printTable(os.Stdout, tables[0], wide, false)
+					printTableMarked(out, tables[0], wide, false, func(n string) bool { return changed[n] })
+					if watch {
+						seen, changed = podSigs(tables[0], seen)
+					}
+				}
+				if watch {
+					if first {
+						fmt.Print("\x1b[H\x1b[2J") // once: start from a clean screen
+						first = false
+					}
+					paintFrame(frame.Bytes())
 				}
 				if !watch {
 					sc.printHint()
@@ -707,6 +723,11 @@ func pickContainer(p *corev1.Pod, want, rel string) (string, error) {
 }
 
 func printTable(w io.Writer, t *kube.Table, wide, prefix bool) {
+	printTableMarked(w, t, wide, prefix, nil)
+}
+
+// printTableMarked is printTable that also flags rows for which marked(name) is true.
+func printTableMarked(w io.Writer, t *kube.Table, wide, prefix bool, marked func(name string) bool) {
 	var cols []int
 	for i, c := range t.Columns {
 		if wide || c.Priority == 0 {
@@ -741,6 +762,9 @@ func printTable(w io.Writer, t *kube.Table, wide, prefix bool) {
 			case "name":
 				if j == 0 {
 					v = ui.Bold(v)
+					if marked != nil && marked(fmt.Sprint(r.Cells[ci])) {
+						v = ui.Yellow(ui.Bold(fmt.Sprint(r.Cells[ci]))) + " ✦"
+					}
 				}
 			}
 			line[j] = v
@@ -1105,4 +1129,44 @@ func (a *app) restart(ctx context.Context, c *kube.Client, rel, part string) err
 		fmt.Println("🔄 " + ui.Green("restarted ") + items[i])
 	}
 	return nil
+}
+
+// paintFrame redraws a watch frame in place: home the cursor, erase each line's
+// tail, then erase below. Unlike clearing the screen (which many terminals push
+// into scrollback, so frames pile up) this overwrites and does not flicker.
+func paintFrame(b []byte) {
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	var o strings.Builder
+	o.WriteString("\x1b[H")
+	for _, l := range lines {
+		o.WriteString(l + "\x1b[K\n")
+	}
+	o.WriteString("\x1b[J")
+	os.Stdout.WriteString(o.String())
+}
+
+// podSigs fingerprints each pod by READY, STATUS and restart count (not AGE or
+// the "(5m ago)" suffix, which change every frame) and returns the pods that are
+// new or differ from the previous frame. The first frame flags nothing.
+func podSigs(t *kube.Table, prev map[string]string) (sigs map[string]string, changed map[string]bool) {
+	idx := map[string]int{}
+	for i, c := range t.Columns {
+		idx[strings.ToLower(c.Name)] = i
+	}
+	cell := func(r metav1.TableRow, name string) string {
+		if i, ok := idx[name]; ok && i < len(r.Cells) {
+			return fmt.Sprint(r.Cells[i])
+		}
+		return ""
+	}
+	sigs, changed = map[string]string{}, map[string]bool{}
+	for _, r := range t.Rows {
+		n := cell(r, "name")
+		restarts, _, _ := strings.Cut(cell(r, "restarts"), " ")
+		sigs[n] = cell(r, "ready") + "|" + cell(r, "status") + "|" + restarts
+		if prev != nil && prev[n] != sigs[n] {
+			changed[n] = true
+		}
+	}
+	return sigs, changed
 }
