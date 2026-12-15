@@ -125,3 +125,19 @@ metadata: {name: i}
 		t.Errorf("second: %+v", got[1])
 	}
 }
+
+func TestExternalSecretTargetIsOwned(t *testing.T) {
+	o := NewOwned(&Release{Manifest: `apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: {name: app-environment}
+spec: {target: {name: app-env}}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: {name: other}
+spec: {}
+`})
+	if !o.Names("secret")["app-env"] || !o.Names("secret")["other"] {
+		t.Fatalf("secrets created by ExternalSecrets should be owned: %v", o.Names("secret"))
+	}
+}

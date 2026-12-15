@@ -38,6 +38,9 @@ type manifestDoc struct {
 	} `json:"metadata"`
 	Items []manifestDoc `json:"items"`
 	Spec  struct {
+		Target struct {
+			Name string `json:"name"`
+		} `json:"target"`
 		VolumeClaimTemplates []struct {
 			Metadata struct {
 				Name string `json:"name"`
@@ -76,6 +79,18 @@ func (o *Owned) add(d manifestDoc) {
 			plural, _ := meta.UnsafeGuessKindToResource(gv.WithKind(d.Kind))
 			o.types[key] = kube.Resource{Group: gv.Group, Version: gv.Version, Name: plural.Resource, Kind: k, Obj: k}
 		}
+	}
+	if k == "externalsecret" {
+		// External Secrets creates the Secret at runtime, with no release labels and no
+		// manifest entry: spec.target.name (default: the ExternalSecret's name) is its name.
+		n := d.Spec.Target.Name
+		if n == "" {
+			n = d.Metadata.Name
+		}
+		if o.objs["secret"] == nil {
+			o.objs["secret"] = map[string]bool{}
+		}
+		o.objs["secret"][n] = true
 	}
 	if k == "statefulset" {
 		for _, t := range d.Spec.VolumeClaimTemplates {
