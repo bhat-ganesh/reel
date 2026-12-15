@@ -1,6 +1,8 @@
 package cli
 
 import (
+	corev1 "k8s.io/api/core/v1"
+	"strings"
 	"testing"
 
 	"github.com/bhat-ganesh/reel/internal/ui"
@@ -21,5 +23,22 @@ func TestConditionColor(t *testing.T) {
 	green, red := code(conditionColor("Ready", "True")), code(conditionColor("Ready", "False"))
 	if green == red || code(conditionColor("Degraded", "True")) != red || code(conditionColor("Degraded", "False")) != green {
 		t.Error("polarity wrong: Degraded=True must look like a problem, Degraded=False like OK")
+	}
+}
+
+func TestRenderSecret(t *testing.T) {
+	ui.SetColor("never")
+	s := &corev1.Secret{Type: "Opaque", Data: map[string][]byte{
+		"URL":   []byte("postgres://u:p@h/db"),
+		"CERT":  []byte("-----BEGIN-----\nabc\n-----END-----\n"),
+		"BLOB":  {0xff, 0xfe, 0x00, 0x01},
+		"EMPTY": {},
+	}}
+	s.Name, s.Namespace = "db", "ns"
+	out := renderSecret(s)
+	for _, want := range []string{"URL: postgres://u:p@h/db", "CERT:\n  -----BEGIN-----\n  abc\n  -----END-----", "BLOB: <binary, 4 bytes>", "EMPTY: <empty>", "(type Opaque)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
 	}
 }

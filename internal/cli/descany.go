@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -70,9 +72,74 @@ func (a *app) describeObject(ctx context.Context, c *kube.Client, r kube.Resourc
 	}
 	kind, _ := obj["kind"].(string)
 	if out, ok, err := c.DescribeKnown(schema.GroupKind{Group: r.Group, Kind: kind}, name); ok {
+		if r.Obj == "secret" {
+			fmt.Fprintln(os.Stderr, ui.Dim("🔒 values hidden; reel desc -x decodes them"))
+		}
 		return printKubectlDescribe(out, err)
 	}
 	return a.describeGeneric(ctx, c, r, kind, obj)
+}
+
+// descSecrets is `reel desc -x`: pick one of the release's Secrets and show its decoded values.
+func (a *app) descSecrets(ctx context.Context, c *kube.Client, rel string) error {
+	tables, sc, err := a.scopedTables(ctx, c, rel, "")
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, t := range sc.dropFinishedRows(tables) {
+		if t.Resource.Obj == "secret" {
+			for _, r := range t.Rows {
+				names = append(names, kube.RowMeta(r).Name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("no secrets found for %q in %s/%s", rel, c.Context, c.Namespace)
+	}
+	i, err := ui.Pick("secret", names, "")
+	if err != nil {
+		return err
+	}
+	sec, err := c.CS.CoreV1().Secrets(c.Namespace).Get(ctx, names[i], metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, ui.Dim("🔓 decoded values below, mind your scrollback and screen shares"))
+	fmt.Print(renderSecret(sec))
+	return nil
+}
+
+// renderSecret prints a Secret with its values decoded. Binary values show only their size.
+func renderSecret(s *corev1.Secret) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "🔓 %s %s  %s\n", ui.Bold("Secret:"), s.Name, ui.Dim("(type "+string(s.Type)+")"))
+	fmt.Fprintf(&b, "%s %s   %s %s\n", ui.Bold("Namespace:"), s.Namespace, ui.Bold("Age:"), ui.Age(s.CreationTimestamp.Time))
+	keys := make([]string, 0, len(s.Data))
+	for k := range s.Data {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if len(keys) == 0 {
+		b.WriteString("\n📭 no data\n")
+	}
+	for _, k := range keys {
+		v := s.Data[k]
+		switch {
+		case len(v) == 0:
+			fmt.Fprintf(&b, "\n%s %s\n", ui.Bold(k+":"), ui.Dim("<empty>"))
+		case !utf8.Valid(v) || bytes.IndexByte(v, 0) >= 0:
+			fmt.Fprintf(&b, "\n%s %s\n", ui.Bold(k+":"), ui.Dim(fmt.Sprintf("<binary, %d bytes>", len(v))))
+		case bytes.IndexByte(v, '\n') >= 0:
+			fmt.Fprintf(&b, "\n%s\n", ui.Bold(k+":"))
+			for _, l := range strings.Split(strings.TrimRight(string(v), "\n"), "\n") {
+				fmt.Fprintf(&b, "  %s\n", l)
+			}
+		default:
+			fmt.Fprintf(&b, "\n%s %s\n", ui.Bold(k+":"), v)
+		}
+	}
+	return b.String()
 }
 
 func printKubectlDescribe(out string, err error) error {

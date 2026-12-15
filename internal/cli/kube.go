@@ -254,6 +254,7 @@ func (a *app) addKube(root *cobra.Command) {
 	execCmd.Flags().BoolVarP(&noTTY, "no-tty", "T", false, "don't allocate a terminal (for commands that just print; more reliable for big output)")
 
 	// ---- desc ----
+	var decode bool
 	desc := &cobra.Command{
 		Use: "desc [release] [part]", Aliases: []string{"d"}, GroupID: "kube",
 		Short: "Describe a pod (compact; -e for kubectl's). No arguments: pick any resource type",
@@ -263,6 +264,12 @@ func (a *app) addKube(root *cobra.Command) {
 			rel, c, err := a.relClient(ctx, relArg(args, 0), relArg(args, 1))
 			if err != nil {
 				return err
+			}
+			if decode {
+				if len(args) > 1 {
+					return fmt.Errorf("-x works on the release's secrets: reel desc -x [release]")
+				}
+				return a.descSecrets(ctx, c, rel)
 			}
 			if len(args) == 0 {
 				return a.descAny(ctx, c, rel)
@@ -288,6 +295,8 @@ func (a *app) addKube(root *cobra.Command) {
 			return describePod(ctx, c, pod)
 		},
 	}
+
+	desc.Flags().BoolVarP(&decode, "decode", "x", false, "show the release's Secrets with decoded values")
 
 	// ---- ev ----
 	var warnOnly bool
