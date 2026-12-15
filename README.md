@@ -110,7 +110,7 @@ Every command has a short alias, shown after the `·` and in `reel help`: `reel 
 | `reel pods [rel] [part]` · `p` | its pods (kubectl columns; `-o` adds IP, NODE…). `-w` refreshes them live in place, flagging pods that change ✦ 👀 |
 | `reel logs [rel] [part]` · `l` | pick a pod and follow it. `-a` streams **all** pods with colored prefixes, `-p` shows the previous crash 💥, plus `--since 10m` and `--tail N` |
 | `reel exec [rel] [part] [-- cmd]` · `x` | open a shell (bash if it's there), or run a command. `-T` skips the terminal for commands that just print (more reliable for big output) |
-| `reel desc [rel] [part]` · `d` | a compact pod summary: containers, states, last crash, resources, events. `-e` gives the full `kubectl describe`. With no arguments it lets you pick any resource type, then an object (kubectl describe for core types, spec + status + events for CRDs). `-x` shows the release's Secrets with decoded values 🔓 |
+| `reel desc [rel] [part]` · `d` | describe anything in the release: pick a resource type, then an object. Pods get a compact summary (`-e` for the full `kubectl describe`), core types get kubectl's describe, custom resources get spec + status + events. `-x` decodes Secret values 🔍🔓 |
 | `reel ev [rel]` · `e` | recent events for the release's objects (`-W` for warnings only) |
 | `reel pf [rel] [port]` · `f` | port-forward to one of its services 🔌 (`-l` sets the local port) |
 | `reel restart [rel] [part]` · `rs` | rollout-restart the deployments/statefulsets you pick (TAB marks several) 🔄 |

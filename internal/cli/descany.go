@@ -19,10 +19,10 @@ import (
 	"github.com/bhat-ganesh/reel/internal/ui"
 )
 
-// descAny is `reel desc` with no arguments: pick a resource type from the release,
+// descAny is `reel desc`: pick a resource type from the release,
 // then one object of that type, then describe it.
-func (a *app) descAny(ctx context.Context, c *kube.Client, rel string) error {
-	tables, sc, err := a.scopedTables(ctx, c, rel, "")
+func (a *app) descAny(ctx context.Context, c *kube.Client, rel, part string, decode bool) error {
+	tables, sc, err := a.scopedTables(ctx, c, rel, part)
 	if err != nil {
 		return err
 	}
@@ -50,12 +50,15 @@ func (a *app) descAny(ctx context.Context, c *kube.Client, rel string) error {
 	if err != nil {
 		return err
 	}
-	return a.describeObject(ctx, c, t.Resource, names[ni])
+	return a.describeObject(ctx, c, t.Resource, names[ni], decode)
 }
 
 // describeObject: pods keep the compact view (-e for kubectl's); types kubectl can
 // describe use kubectl's output; anything else (CRDs) gets a generic view.
-func (a *app) describeObject(ctx context.Context, c *kube.Client, r kube.Resource, name string) error {
+func (a *app) describeObject(ctx context.Context, c *kube.Client, r kube.Resource, name string, decode bool) error {
+	if r.Obj == "secret" && decode {
+		return showSecret(ctx, c, name)
+	}
 	if r.Obj == "pod" {
 		pod, err := c.CS.CoreV1().Pods(c.Namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
@@ -80,28 +83,9 @@ func (a *app) describeObject(ctx context.Context, c *kube.Client, r kube.Resourc
 	return a.describeGeneric(ctx, c, r, kind, obj)
 }
 
-// descSecrets is `reel desc -x`: pick one of the release's Secrets and show its decoded values.
-func (a *app) descSecrets(ctx context.Context, c *kube.Client, rel string) error {
-	tables, sc, err := a.scopedTables(ctx, c, rel, "")
-	if err != nil {
-		return err
-	}
-	var names []string
-	for _, t := range sc.dropFinishedRows(tables) {
-		if t.Resource.Obj == "secret" {
-			for _, r := range t.Rows {
-				names = append(names, kube.RowMeta(r).Name)
-			}
-		}
-	}
-	if len(names) == 0 {
-		return fmt.Errorf("no secrets found for %q in %s/%s", rel, c.Context, c.Namespace)
-	}
-	i, err := ui.Pick("secret", names, "")
-	if err != nil {
-		return err
-	}
-	sec, err := c.CS.CoreV1().Secrets(c.Namespace).Get(ctx, names[i], metav1.GetOptions{})
+// showSecret prints one Secret with decoded values (reel desc -x).
+func showSecret(ctx context.Context, c *kube.Client, name string) error {
+	sec, err := c.CS.CoreV1().Secrets(c.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return err
 	}

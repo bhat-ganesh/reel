@@ -257,7 +257,7 @@ func (a *app) addKube(root *cobra.Command) {
 	var decode bool
 	desc := &cobra.Command{
 		Use: "desc [release] [part]", Aliases: []string{"d"}, GroupID: "kube",
-		Short: "Describe a pod (compact; -e for kubectl's). No arguments: pick any resource type",
+		Short: "Describe anything in a release: pick a type, then an object (-x decodes Secrets)",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -265,38 +265,11 @@ func (a *app) addKube(root *cobra.Command) {
 			if err != nil {
 				return err
 			}
-			if decode {
-				if len(args) > 1 {
-					return fmt.Errorf("-x works on the release's secrets: reel desc -x [release]")
-				}
-				return a.descSecrets(ctx, c, rel)
-			}
-			if len(args) == 0 {
-				return a.descAny(ctx, c, rel)
-			}
-			pod, err := a.pickPod(ctx, c, rel, relArg(args, 1), false)
-			if err != nil {
-				return err
-			}
-			if a.everything {
-				out, err := c.DescribePod(pod.Name)
-				if err != nil {
-					return err
-				}
-				fmt.Fprintln(os.Stderr, ui.Dim("🔍 kubectl-style describe of "+pod.Name))
-				for _, line := range strings.SplitAfter(out, "\n") {
-					fmt.Print(ui.DescribeLine(strings.TrimSuffix(line, "\n")))
-					if strings.HasSuffix(line, "\n") {
-						fmt.Println()
-					}
-				}
-				return nil
-			}
-			return describePod(ctx, c, pod)
+			return a.descAny(ctx, c, rel, relArg(args, 1), decode)
 		},
 	}
 
-	desc.Flags().BoolVarP(&decode, "decode", "x", false, "show the release's Secrets with decoded values")
+	desc.Flags().BoolVarP(&decode, "decode", "x", false, "decode Secret values when you pick a Secret")
 
 	// ---- ev ----
 	var warnOnly bool
