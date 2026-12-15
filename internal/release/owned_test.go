@@ -92,3 +92,36 @@ func TestRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomResources(t *testing.T) {
+	r := &Release{Manifest: `apiVersion: v1
+kind: Service
+metadata: {name: s}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata: {name: p}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: r}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: r2}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: i}
+`}
+	got := NewOwned(r).CustomResources()
+	if len(got) != 2 {
+		t.Fatalf("want 2 custom types (deduped, built-ins excluded), got %+v", got)
+	}
+	if got[0].Name != "backendtrafficpolicies" || got[0].Group != "gateway.envoyproxy.io" || got[0].Version != "v1alpha1" || got[0].Obj != "backendtrafficpolicy" {
+		t.Errorf("first: %+v", got[0])
+	}
+	if got[1].Name != "prometheusrules" || got[1].Obj != "prometheusrule" {
+		t.Errorf("second: %+v", got[1])
+	}
+}

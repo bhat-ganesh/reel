@@ -6,9 +6,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/yaml"
 
 	"github.com/bhat-ganesh/reel/internal/kube"
@@ -21,14 +24,16 @@ import (
 // reuse the same label values look identical.
 type Owned struct {
 	objs        map[string]map[string]bool // lowercase kind -> names
+	types       map[string]kube.Resource   // group/lowercase kind -> custom resource type seen in the manifest
 	pvcPrefixes []pvcPrefix
 }
 
 type pvcPrefix struct{ prefix, sts string } // "<claimTemplate>-<statefulset>-"
 
 type manifestDoc struct {
-	Kind     string `json:"kind"`
-	Metadata struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
 		Name string `json:"name"`
 	} `json:"metadata"`
 	Items []manifestDoc `json:"items"`
@@ -42,7 +47,7 @@ type manifestDoc struct {
 }
 
 func NewOwned(r *Release) *Owned {
-	o := &Owned{objs: map[string]map[string]bool{}}
+	o := &Owned{objs: map[string]map[string]bool{}, types: map[string]kube.Resource{}}
 	o.addManifest(r.Manifest)
 	for _, h := range r.Hooks {
 		o.addManifest(h.Manifest)
@@ -65,6 +70,13 @@ func (o *Owned) add(d manifestDoc) {
 		o.objs[k] = map[string]bool{}
 	}
 	o.objs[k][d.Metadata.Name] = true
+	if gv, err := schema.ParseGroupVersion(d.APIVersion); err == nil && !builtinGroups[gv.Group] {
+		key := gv.Group + "/" + k
+		if _, ok := o.types[key]; !ok {
+			plural, _ := meta.UnsafeGuessKindToResource(gv.WithKind(d.Kind))
+			o.types[key] = kube.Resource{Group: gv.Group, Version: gv.Version, Name: plural.Resource, Kind: k, Obj: k}
+		}
+	}
 	if k == "statefulset" {
 		for _, t := range d.Spec.VolumeClaimTemplates {
 			o.pvcPrefixes = append(o.pvcPrefixes, pvcPrefix{t.Metadata.Name + "-" + d.Metadata.Name + "-", d.Metadata.Name})
@@ -96,6 +108,29 @@ func (o *Owned) addManifest(m string) {
 		}
 	}
 	flush()
+}
+
+// builtinGroups are API groups shipped with Kubernetes itself; anything else in a
+// manifest is a custom resource.
+var builtinGroups = map[string]bool{
+	"": true, "apps": true, "batch": true, "autoscaling": true, "policy": true,
+	"rbac.authorization.k8s.io": true, "networking.k8s.io": true, "storage.k8s.io": true,
+	"apiextensions.k8s.io": true, "admissionregistration.k8s.io": true, "scheduling.k8s.io": true,
+	"coordination.k8s.io": true, "certificates.k8s.io": true, "discovery.k8s.io": true,
+	"events.k8s.io": true, "node.k8s.io": true, "apiregistration.k8s.io": true,
+	"flowcontrol.apiserver.k8s.io": true, "resource.k8s.io": true,
+}
+
+// CustomResources returns the custom resource types the manifest (and hooks)
+// contain, so a release's CRDs show up without any config. The plural is guessed
+// from the kind (as kubectl does without discovery); a wrong guess just 404s and is skipped.
+func (o *Owned) CustomResources() []kube.Resource {
+	out := make([]kube.Resource, 0, len(o.types))
+	for _, r := range o.types {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Group+out[i].Name < out[j].Group+out[j].Name })
+	return out
 }
 
 // Names returns manifest object names for a lowercase kind.

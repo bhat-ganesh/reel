@@ -90,15 +90,27 @@ func (a *app) addKube(root *cobra.Command) {
 			var seen map[string]string // pod -> state signature of the previous frame
 			changed := map[string]bool{}
 			for {
+				var usage map[string]kube.Usage
+				var usageDone chan struct{}
+				if wide { // CPU/MEM come from metrics-server, fetched alongside the pod list
+					usageDone = make(chan struct{})
+					go func() { usage = c.PodUsage(ctx, sel); close(usageDone) }()
+				}
 				tables, err := c.Tables(ctx, podRes, sel)
 				if err != nil {
 					return err
+				}
+				if usageDone != nil {
+					<-usageDone
 				}
 				if _, err := sc.wait(); err != nil {
 					return err
 				}
 				sc.others, sc.hiddenDone = map[string]int{}, 0
 				tables = kube.SortRows(sc.dropFinishedRows(sc.filterTables(tables)))
+				if wide && len(tables) > 0 {
+					addUsageColumns(tables[0], usage)
+				}
 				var out io.Writer = os.Stdout
 				var frame bytes.Buffer
 				if watch {
@@ -244,13 +256,16 @@ func (a *app) addKube(root *cobra.Command) {
 	// ---- desc ----
 	desc := &cobra.Command{
 		Use: "desc [release] [part]", Aliases: []string{"d"}, GroupID: "kube",
-		Short: "Describe a pod (compact; -e for the full kubectl-style describe)",
+		Short: "Describe a pod (compact; -e for kubectl's). No arguments: pick any resource type",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			rel, c, err := a.relClient(ctx, relArg(args, 0), relArg(args, 1))
 			if err != nil {
 				return err
+			}
+			if len(args) == 0 {
+				return a.descAny(ctx, c, rel)
 			}
 			pod, err := a.pickPod(ctx, c, rel, relArg(args, 1), false)
 			if err != nil {
@@ -508,6 +523,7 @@ func (a *app) scopedTables(ctx context.Context, c *kube.Client, rel, part string
 		return nil, nil, err
 	}
 	if owned != nil {
+		rs = withManifestTypes(rs, owned)
 		tables = addUnlabelled(ctx, c, rs, tables, owned)
 	}
 	return kube.SortRows(sc.filterTables(tables)), sc, nil
@@ -544,6 +560,22 @@ func hideIdleReplicaSets(ts []*kube.Table) []*kube.Table {
 
 // addUnlabelled fetches manifest objects the label selectors missed (charts
 // don't always label everything) and merges them in, keeping rs order.
+// withManifestTypes appends the custom resource types the release's manifest contains
+// (and reel doesn't already list), so CRDs appear without config.
+func withManifestTypes(rs []kube.Resource, owned *release.Owned) []kube.Resource {
+	known := map[string]bool{}
+	for _, r := range rs {
+		known[r.Group+"/"+r.Obj] = true
+	}
+	out := append([]kube.Resource{}, rs...)
+	for _, r := range owned.CustomResources() {
+		if !known[r.Group+"/"+r.Obj] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func addUnlabelled(ctx context.Context, c *kube.Client, rs []kube.Resource, tables []*kube.Table, owned *release.Owned) []*kube.Table {
 	have := map[string]map[string]bool{}
 	byRes := map[string]*kube.Table{}
@@ -885,9 +917,19 @@ func printEvents(evs []corev1.Event, limit int) {
 		if e.Series != nil {
 			cnt = e.Series.Count
 		}
-		rows = append(rows, []string{ui.Dim(ui.Age(eventTime(e))), ui.Status(e.Type), ui.Bold(e.Reason),
-			strings.ToLower(e.InvolvedObject.Kind) + "/" + e.InvolvedObject.Name, strconv.Itoa(int(max(cnt, 1))),
-			strings.ReplaceAll(strings.TrimSpace(e.Message), "\n", " ")})
+		obj := ui.Dim(strings.ToLower(e.InvolvedObject.Kind)+"/") + e.InvolvedObject.Name
+		count := strconv.Itoa(int(max(cnt, 1)))
+		if cnt > 1 {
+			count = ui.Yellow(count) // repeating: worth a look
+		}
+		msg := strings.ReplaceAll(strings.TrimSpace(e.Message), "\n", " ")
+		reason := ui.Bold(e.Reason)
+		if e.Type == corev1.EventTypeWarning {
+			reason, msg = ui.Red(ui.Bold(e.Reason)), ui.Yellow(msg)
+		} else {
+			msg = ui.Dim(msg) // Normal events are background noise; warnings stand out
+		}
+		rows = append(rows, []string{ui.Dim(ui.Age(eventTime(e))), ui.Status(e.Type), reason, obj, count, msg})
 	}
 	ui.Table(os.Stdout, rows)
 }
@@ -1169,4 +1211,35 @@ func podSigs(t *kube.Table, prev map[string]string) (sigs map[string]string, cha
 		}
 	}
 	return sigs, changed
+}
+
+// addUsageColumns inserts CPU and MEM after AGE, like `kubectl top`'s units:
+// millicores and MiB. Pods without a metrics sample show "-".
+func addUsageColumns(t *kube.Table, usage map[string]kube.Usage) {
+	at := len(t.Columns)
+	nameAt := 0
+	for i, c := range t.Columns {
+		switch strings.ToLower(c.Name) {
+		case "age":
+			at = i + 1
+		case "name":
+			nameAt = i
+		}
+	}
+	ins := func(cells []interface{}, a, b string) []interface{} {
+		out := make([]interface{}, 0, len(cells)+2)
+		out = append(out, cells[:min(at, len(cells))]...)
+		out = append(out, a, b)
+		return append(out, cells[min(at, len(cells)):]...)
+	}
+	t.Columns = append(t.Columns[:at:at], append([]metav1.TableColumnDefinition{{Name: "CPU"}, {Name: "MEM"}}, t.Columns[at:]...)...)
+	for i := range t.Rows {
+		cpu, mem := "-", "-"
+		if nameAt < len(t.Rows[i].Cells) {
+			if u, ok := usage[fmt.Sprint(t.Rows[i].Cells[nameAt])]; ok {
+				cpu, mem = fmt.Sprintf("%dm", u.MilliCPU), fmt.Sprintf("%dMi", u.Mem>>20)
+			}
+		}
+		t.Rows[i].Cells = ins(t.Rows[i].Cells, cpu, mem)
+	}
 }

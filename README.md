@@ -106,11 +106,11 @@ Every command has a short alias, shown after the `·` and in `reel help`: `reel 
 ### 🐳 Kubernetes
 | command | what it does |
 |---|---|
-| `reel rel [rel] [part]` · `r` | the release's resources: pods, svc, deploys, jobs, ingresses, HTTPRoutes, secrets… (`-o` adds wide columns + idle ReplicaSets) |
+| `reel rel [rel] [part]` · `r` | the release's resources: pods, svc, deploys, jobs, ingresses, HTTPRoutes, secrets… plus any custom resources the release's manifest contains (`-o` adds wide columns + idle ReplicaSets) |
 | `reel pods [rel] [part]` · `p` | its pods (kubectl columns; `-o` adds IP, NODE…). `-w` refreshes them live in place, flagging pods that change ✦ 👀 |
 | `reel logs [rel] [part]` · `l` | pick a pod and follow it. `-a` streams **all** pods with colored prefixes, `-p` shows the previous crash 💥, plus `--since 10m` and `--tail N` |
 | `reel exec [rel] [part] [-- cmd]` · `x` | open a shell (bash if it's there), or run a command. `-T` skips the terminal for commands that just print (more reliable for big output) |
-| `reel desc [rel] [part]` · `d` | a compact pod summary: containers, states, last crash, resources, events. `-e` gives the full `kubectl describe` 🔍 |
+| `reel desc [rel] [part]` · `d` | a compact pod summary: containers, states, last crash, resources, events. `-e` gives the full `kubectl describe`. With no arguments it lets you pick any resource type, then an object (kubectl describe for core types, spec + status + events for CRDs) 🔍 |
 | `reel ev [rel]` · `e` | recent events for the release's objects (`-W` for warnings only) |
 | `reel pf [rel] [port]` · `f` | port-forward to one of its services 🔌 (`-l` sets the local port) |
 | `reel restart [rel] [part]` · `rs` | rollout-restart the deployments/statefulsets you pick (TAB marks several) 🔄 |
@@ -124,6 +124,7 @@ Every command has a short alias, shown after the `·` and in `reel help`: `reel 
 | `reel hist [rel]` · `h` | revision history |
 | `reel vals [rel]` · `v` | the values it was deployed with (`-a` adds chart defaults, `-r N` picks a revision) |
 | `reel man [rel]` · `m` | the rendered manifest (`-r N`) |
+| `reel diff [rel] [revA] [revB]` · `df` | what changed between two revisions, using the REV numbers from `hist` (default: previous vs latest; values, or `-m` for the manifest) 🔀 |
 | `reel roll [rel] [rev]` · `rb` | roll back. No revision → you pick one. Always asks first ⏪ |
 | `reel del [rel]` | uninstall. You have to **type the release name** to confirm 🧨 |
 
@@ -138,7 +139,7 @@ Rollback and uninstall run through the official Helm SDK, so hooks, waits and ne
 
 componentLabel: tier           # extra label key [part] matches (it already checks `component` and `app.kubernetes.io/component`)
 
-resources:                     # extra CRDs for `reel rel`
+resources:                     # extra types for `reel rel` (CRDs in the release manifest are found automatically)
   - gateway.envoyproxy.io/v1alpha1/backendtrafficpolicies
 
 commands:                      # → `reel rails my-app`  🚂

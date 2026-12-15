@@ -80,6 +80,7 @@ context and namespace.`,
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	go func() { <-ctx.Done(); stop() }() // first Ctrl-C cancels cleanly; a second one force-quits
+	root.SetVersionTemplate("🎣 reel version {{.Version}}\n")
 	if err := root.ExecuteContext(ctx); err != nil {
 		if err == ui.ErrAborted || ctx.Err() != nil {
 			return 130

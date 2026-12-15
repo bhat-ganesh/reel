@@ -32,3 +32,17 @@ func TestPodSigs(t *testing.T) {
 		t.Fatalf("want p1,p3 flagged, got %v", ch)
 	}
 }
+
+func TestAddUsageColumns(t *testing.T) {
+	tb := podTable([]interface{}{"p1", "1/1", "Running", "0", "5m"}, []interface{}{"p2", "1/1", "Running", "0", "1m"})
+	addUsageColumns(tb, map[string]kube.Usage{"p1": {MilliCPU: 51, Mem: 480 << 20}})
+	if got := tb.Columns[5].Name + tb.Columns[6].Name; got != "CPUMEM" {
+		t.Fatalf("columns after AGE, got %q", got)
+	}
+	if tb.Rows[0].Cells[5] != "51m" || tb.Rows[0].Cells[6] != "480Mi" {
+		t.Fatalf("p1 cells %v", tb.Rows[0].Cells)
+	}
+	if tb.Rows[1].Cells[5] != "-" || tb.Rows[1].Cells[6] != "-" {
+		t.Fatalf("p2 without a sample should be '-', got %v", tb.Rows[1].Cells)
+	}
+}

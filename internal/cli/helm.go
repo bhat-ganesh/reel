@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/pmezard/go-difflib/difflib"
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
 
@@ -176,6 +180,119 @@ func (a *app) addHelm(root *cobra.Command) {
 	}
 	man.Flags().IntVarP(&manRev, "revision", "r", 0, "revision (default latest)")
 
+	// ---- diff ----
+	var diffMan bool
+	diff := &cobra.Command{
+		Use: "diff [release] [revA] [revB]", Aliases: []string{"df"}, GroupID: "helm",
+		Short: "What changed between two revisions (values; -m for the manifest)",
+		Long: `Compares two revisions (the REV numbers from "reel hist"). With no numbers it
+compares the previous revision with the latest; with one it compares that
+revision with the latest. Values by default, the rendered manifest with -m.`,
+		Args: cobra.MaximumNArgs(3), ValidArgsFunction: relComp,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			name, revs := "", []int{}
+			for _, s := range args {
+				if n, err := strconv.Atoi(s); err == nil {
+					revs = append(revs, n)
+				} else if name == "" {
+					name = s
+				} else {
+					return fmt.Errorf("unexpected argument %q (revisions are numbers, see reel hist)", s)
+				}
+			}
+			if len(revs) > 2 {
+				return fmt.Errorf("at most two revisions")
+			}
+			rel, c, err := a.relClient(ctx, name)
+			if err != nil {
+				return err
+			}
+			have, err := release.Revisions(ctx, c, rel)
+			if err != nil {
+				return err
+			}
+			latest := have[len(have)-1]
+			var ra, rb int
+			switch len(revs) {
+			case 0:
+				if len(have) < 2 {
+					return fmt.Errorf("%s has only one revision, nothing to compare", rel)
+				}
+				ra, rb = have[len(have)-2], latest
+			case 1:
+				ra, rb = revs[0], latest
+			default:
+				ra, rb = revs[0], revs[1]
+			}
+			for _, r := range []int{ra, rb} {
+				if !slices.Contains(have, r) {
+					return fmt.Errorf("revision %d not found (have %d..%d, see reel hist)", r, have[0], latest)
+				}
+			}
+			var A, B *release.Release
+			var errA, errB error
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() { defer wg.Done(); A, errA = release.Get(ctx, c, rel, ra) }()
+			go func() { defer wg.Done(); B, errB = release.Get(ctx, c, rel, rb) }()
+			wg.Wait()
+			if err := errors.Join(errA, errB); err != nil {
+				return err
+			}
+			text := func(r *release.Release) (string, error) {
+				if diffMan {
+					return strings.TrimSpace(r.Manifest) + "\n", nil
+				}
+				if len(r.Config) == 0 {
+					return "", nil
+				}
+				b, err := yaml.Marshal(r.Config)
+				return string(b), err
+			}
+			ta, err := text(A)
+			if err != nil {
+				return err
+			}
+			tb, err := text(B)
+			if err != nil {
+				return err
+			}
+			what := "values"
+			if diffMan {
+				what = "manifest"
+			}
+			out, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
+				A: difflib.SplitLines(ta), B: difflib.SplitLines(tb),
+				FromFile: fmt.Sprintf("rev %d", ra), ToFile: fmt.Sprintf("rev %d", rb), Context: 3,
+			})
+			if err != nil {
+				return err
+			}
+			if out == "" {
+				fmt.Printf("✅ no %s differences between rev %d and rev %d\n", what, ra, rb)
+				return nil
+			}
+			fmt.Printf("🔀 %s: rev %d → rev %d\n", what, ra, rb)
+			for _, l := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+				switch {
+				case strings.HasPrefix(l, "---"), strings.HasPrefix(l, "+++"):
+					fmt.Println(ui.Bold(l))
+				case strings.HasPrefix(l, "@@"):
+					fmt.Println(ui.Cyan(l))
+				case strings.HasPrefix(l, "+"):
+					fmt.Println(ui.Green(l))
+				case strings.HasPrefix(l, "-"):
+					fmt.Println(ui.Red(l))
+				default:
+					fmt.Println(ui.Dim(l))
+				}
+			}
+			return nil
+		},
+	}
+	diff.Flags().BoolVarP(&diffMan, "manifest", "m", false, "compare the rendered manifest instead of the values")
+
 	// ---- roll ----
 	var noWait bool
 	var timeout time.Duration
@@ -262,7 +379,7 @@ func (a *app) addHelm(root *cobra.Command) {
 	del.Flags().BoolVar(&delNoWait, "no-wait", false, "don't wait for resources to be deleted")
 	del.Flags().DurationVar(&delTimeout, "timeout", 10*time.Minute, "wait timeout")
 
-	root.AddCommand(ls, status, hist, vals, man, roll, del)
+	root.AddCommand(ls, status, hist, vals, man, diff, roll, del)
 }
 
 func statusEmoji(s string) string {
