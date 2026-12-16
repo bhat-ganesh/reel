@@ -249,7 +249,7 @@ func (a *app) describeGeneric(ctx context.Context, c *kube.Client, r kube.Resour
 		}
 		others := map[string]any{}
 		for k, v := range st {
-			if k != "conditions" && !(k == "parents" && flattened) {
+			if k != "conditions" && (k != "parents" || !flattened) {
 				others[k] = v
 			}
 		}

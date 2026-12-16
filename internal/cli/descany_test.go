@@ -9,7 +9,7 @@ import (
 )
 
 func TestConditionColor(t *testing.T) {
-	ui.SetColor("never")
+	_ = ui.SetColor("never")
 	for _, c := range []struct{ typ, status, want string }{
 		{"Ready", "True", "True"}, {"Accepted", "False", "False"}, {"Degraded", "True", "True"}, {"Ready", "Unknown", "Unknown"},
 	} {
@@ -17,8 +17,8 @@ func TestConditionColor(t *testing.T) {
 			t.Errorf("%s=%s: got %q", c.typ, c.status, got)
 		}
 	}
-	ui.SetColor("always")
-	defer ui.SetColor("never")
+	_ = ui.SetColor("always")
+	defer func() { _ = ui.SetColor("never") }()
 	code := func(s string) string { return s[:5] } // the leading ANSI color code
 	green, red := code(conditionColor("Ready", "True")), code(conditionColor("Ready", "False"))
 	if green == red || code(conditionColor("Degraded", "True")) != red || code(conditionColor("Degraded", "False")) != green {
@@ -27,7 +27,7 @@ func TestConditionColor(t *testing.T) {
 }
 
 func TestRenderSecret(t *testing.T) {
-	ui.SetColor("never")
+	_ = ui.SetColor("never")
 	s := &corev1.Secret{Type: "Opaque", Data: map[string][]byte{
 		"URL":   []byte("postgres://u:p@h/db"),
 		"CERT":  []byte("-----BEGIN-----\nabc\n-----END-----\n"),

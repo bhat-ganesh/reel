@@ -115,13 +115,13 @@ func (a *app) addKube(root *cobra.Command) {
 				var frame bytes.Buffer
 				if watch {
 					out = &frame
-					fmt.Fprintln(out, ui.Dim(fmt.Sprintf("%s  %s/%s  every 2s, Ctrl-C to stop", time.Now().Format("15:04:05"), c.Context, c.Namespace)))
+					_, _ = fmt.Fprintln(out, ui.Dim(fmt.Sprintf("%s  %s/%s  every 2s, Ctrl-C to stop", time.Now().Format("15:04:05"), c.Context, c.Namespace)))
 				}
 				if len(tables) == 0 {
 					if !watch && part != "" {
 						return sc.noneErr("pods")
 					}
-					fmt.Fprintln(out, "📭 no pods")
+					_, _ = fmt.Fprintln(out, "📭 no pods")
 				} else {
 					printTableMarked(out, tables[0], wide, false, func(n string) bool { return changed[n] })
 					if watch {
@@ -1166,7 +1166,7 @@ func paintFrame(b []byte) {
 		o.WriteString(l + "\x1b[K\n")
 	}
 	o.WriteString("\x1b[J")
-	os.Stdout.WriteString(o.String())
+	_, _ = os.Stdout.WriteString(o.String())
 }
 
 // podSigs fingerprints each pod by READY, STATUS and restart count (not AGE or
