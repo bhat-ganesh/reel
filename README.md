@@ -97,20 +97,20 @@ On any command, use `-C <context>` and `-n <namespace>`:
 ```console
 $ reel rel -C prod-cluster -n payments api
 ```
-Without flags, reel uses your **kubeconfig's current context and namespace**, however you set them. Precedence: flags → `REEL_CONTEXT`/`REEL_NAMESPACE` → config → kubeconfig. Every `rel`/`pods` run prints a little `📍 context › namespace › release` line so you always know where you are.
+Without flags, reel uses your **kubeconfig's current context and namespace**, however you set them. Precedence: flags → `REEL_CONTEXT`/`REEL_NAMESPACE` → config → kubeconfig. Every command prints a `📍 context › namespace › release` line (on stderr) so you always know where you are.
 
-Output is colorized 🌈 when you're in a terminal: statuses, READY counts, restarts, ages, in **logs**: levels, timestamps and JSON keys, and in `vals` / `man`: YAML keys, strings and numbers. The text itself is never touched. Piped output is plain by default; `--color=always` keeps color through a pipe, and `NO_COLOR=1` (or `--color=never`) turns it off. Lists are sorted by name, so a release's parts group together. `ls` is newest first, and `hist`/`ev` are chronological. Every command starts with a `📍 context › namespace › release` line on stderr.
+Output is colorized 🌈 in a terminal (tables, logs, YAML), and the text itself is never touched. Piped output is plain; `--color=always` keeps color through a pipe, `NO_COLOR=1` or `--color=never` turns it off.
 
-Every command has a short alias, shown after the `·` and in `reel help`: `reel r`, `reel p`, `reel l`, `reel d`… Ctrl-C at any prompt aborts, and a second Ctrl-C force-quits.
+Every command has a short alias, shown after the `·` and in `reel help`: `reel r`, `reel p`, `reel l`, `reel d`… Ctrl-C at any prompt aborts.
 
 ### 🐳 Kubernetes
 | command | what it does |
 |---|---|
-| `reel rel [rel] [part]` · `r` | the release's resources: pods, svc, deploys, jobs, ingresses, HTTPRoutes, secrets… plus any custom resources the release's manifest contains (`-o` adds wide columns + idle ReplicaSets) |
+| `reel rel [rel] [part]` · `r` | the release's resources: pods, svc, deploys, jobs, routes, secrets… and any custom resources in its manifest (`-o` adds wide columns + idle ReplicaSets) |
 | `reel pods [rel] [part]` · `p` | its pods (kubectl columns; `-o` adds IP, NODE…). `-w` refreshes them live in place, flagging pods that change ✦ 👀 |
 | `reel logs [rel] [part]` · `l` | pick a pod and follow it. `-a` streams **all** pods with colored prefixes, `-p` shows the previous crash 💥, plus `--since 10m` and `--tail N` |
 | `reel exec [rel] [part] [-- cmd]` · `x` | open a shell (bash if it's there), or run a command. `-T` skips the terminal for commands that just print (more reliable for big output) |
-| `reel desc [rel] [part]` · `d` | describe anything in the release: pick a resource type, then an object. Pods get a compact summary (`-e` for the full `kubectl describe`), core types get kubectl's describe, custom resources get spec + status + events. `-x` decodes Secret values 🔍🔓 |
+| `reel desc [rel] [part]` · `d` | describe anything in the release: pick a type, then an object (pods get a compact summary, `-e` for the full `kubectl describe`). `-x` decodes Secret values 🔍🔓 |
 | `reel ev [rel]` · `e` | recent events for the release's objects (`-W` for warnings only) |
 | `reel pf [rel] [port]` · `f` | port-forward to one of its services 🔌 (`-l` sets the local port) |
 | `reel restart [rel] [part]` · `rs` | rollout-restart the deployments/statefulsets you pick (TAB marks several) 🔄 |
@@ -157,7 +157,9 @@ Every option is in [`examples/config.yaml`](examples/config.yaml).
 
 **Is this a k9s replacement?** For "I care about one release", yes. For "show me the whole cluster", no. That's exactly the job reel skips on purpose 🙃
 
-**How do I search the logs?** Pipe to grep: `reel logs my-app -a | grep -i error` (log levels are usually uppercase, hence `-i`). Piped output is plain; if you want color through a pipe, add `--color=always` (`reel logs my-app -a --color=always | grep --color=always -i error | less -R`).
+**How do I search the logs?** Pipe to grep: `reel logs my-app -a | grep -i error`. Add `--color=always` (and `grep --color=always`) if you want color through the pipe.
+
+**Does reel show my secrets?** Only when you ask: `reel desc -x` decodes the Secret you pick. Without `-x` you see key names and sizes.
 
 **Is it gentle on the cluster?** Yes. reel only reads (plus the changes you confirm), a `rel` is about 40 small requests, and it caps itself at 100 requests/s, 8 revisions at a time for `hist`/`roll`, and 30 followed containers for `logs -a`.
 
