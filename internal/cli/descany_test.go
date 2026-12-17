@@ -36,6 +36,9 @@ func TestRenderSecret(t *testing.T) {
 	}}
 	s.Name, s.Namespace = "db", "ns"
 	out := renderSecret(s)
+	if strings.Contains(out, "\n\n\n") || strings.Contains(out, "bytes>\n\n") || strings.Contains(out, "<empty>\n\n") {
+		t.Errorf("entries must not be separated by blank lines:\n%s", out)
+	}
 	for _, want := range []string{"URL: postgres://u:p@h/db", "CERT:\n  -----BEGIN-----\n  abc\n  -----END-----", "BLOB: <binary, 4 bytes>", "EMPTY: <empty>", "(type Opaque)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)

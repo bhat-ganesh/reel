@@ -105,22 +105,23 @@ func renderSecret(s *corev1.Secret) string {
 	}
 	sort.Strings(keys)
 	if len(keys) == 0 {
-		b.WriteString("\n📭 no data\n")
+		b.WriteString("📭 no data\n")
 	}
+	b.WriteString("\n")
 	for _, k := range keys {
-		v := s.Data[k]
+		v, key := s.Data[k], ui.Cyan(ui.Bold(k+":"))
 		switch {
 		case len(v) == 0:
-			fmt.Fprintf(&b, "\n%s %s\n", ui.Bold(k+":"), ui.Dim("<empty>"))
+			fmt.Fprintf(&b, "%s %s\n", key, ui.Dim("<empty>"))
 		case !utf8.Valid(v) || bytes.IndexByte(v, 0) >= 0:
-			fmt.Fprintf(&b, "\n%s %s\n", ui.Bold(k+":"), ui.Dim(fmt.Sprintf("<binary, %d bytes>", len(v))))
+			fmt.Fprintf(&b, "%s %s\n", key, ui.Dim(fmt.Sprintf("<binary, %d bytes>", len(v))))
 		case bytes.IndexByte(v, '\n') >= 0:
-			fmt.Fprintf(&b, "\n%s\n", ui.Bold(k+":"))
+			fmt.Fprintf(&b, "%s\n", key)
 			for _, l := range strings.Split(strings.TrimRight(string(v), "\n"), "\n") {
 				fmt.Fprintf(&b, "  %s\n", l)
 			}
 		default:
-			fmt.Fprintf(&b, "\n%s %s\n", ui.Bold(k+":"), v)
+			fmt.Fprintf(&b, "%s %s\n", key, v)
 		}
 	}
 	return b.String()

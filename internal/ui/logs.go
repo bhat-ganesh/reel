@@ -48,14 +48,29 @@ func LogLine(s string) string {
 }
 
 var (
-	descKeyRe  = regexp.MustCompile(`^(\s*)([A-Z][A-Za-z0-9 ./-]*):(\s|$)`)
-	descWordRe = regexp.MustCompile(`\b(Running|Ready|Succeeded|Completed|True|Pending|Waiting|ContainerCreating|Terminated|False|Failed|Error|CrashLoopBackOff|OOMKilled|BackOff|Unhealthy|Warning|Normal)\b`)
+	descKeyRe   = regexp.MustCompile(`^(\s*)([A-Z][A-Za-z0-9 ./_-]*):(\s|$)`)
+	descLowerRe = regexp.MustCompile(`^(\s+)([a-z][a-z0-9._-]*):(\s{2,})`)        // aligned lowercase keys: cpu:  500m
+	descDataRe  = regexp.MustCompile(`^(\s*)([A-Za-z0-9_.-]+):(\s+)(\d+ bytes)$`) // Secret "Data" entries
+	descWordRe  = regexp.MustCompile(`\b(Running|Ready|Succeeded|Completed|True|Pending|Waiting|ContainerCreating|Terminated|False|Failed|Error|CrashLoopBackOff|OOMKilled|BackOff|Unhealthy|Warning|Normal)\b`)
 )
 
 // DescribeLine colorizes one line of kubectl-style describe output.
 func DescribeLine(s string) string {
 	if !Color {
 		return s
+	}
+	if m := descDataRe.FindStringSubmatch(s); m != nil {
+		return m[1] + Bold(m[2]) + ":" + m[3] + Dim(m[4])
+	}
+	if m := descLowerRe.FindStringSubmatch(s); m != nil {
+		s = m[1] + Bold(m[2]) + ":" + s[len(m[0])-len(m[3]):]
+	}
+	if strings.HasPrefix(s, "====") && strings.Trim(s, "=") == "" {
+		return Dim(s)
+	}
+	switch s {
+	case "Data", "BinaryData":
+		return paint("1;36", s)
 	}
 	if m := descKeyRe.FindStringSubmatchIndex(s); m != nil {
 		key := s[m[4]:m[5]]
