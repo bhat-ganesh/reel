@@ -6,6 +6,8 @@ import (
 	"helm.sh/helm/v4/pkg/action"
 	helmkube "helm.sh/helm/v4/pkg/kube"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
+
+	"github.com/bhat-ganesh/reel/internal/kube"
 )
 
 // Writes go through the real Helm SDK: hooks, new revisions and waits behave
@@ -36,8 +38,8 @@ func strategy(wait bool) helmkube.WaitStrategy {
 	return helmkube.HookOnlyStrategy
 }
 
-func Rollback(context, namespace, name string, rev int, wait bool, timeout time.Duration) error {
-	cfg, err := helmConfig(context, namespace)
+func (Helm) Rollback(c *kube.Client, name string, rev int, wait bool, timeout time.Duration) error {
+	cfg, err := helmConfig(c.Context, c.Namespace)
 	if err != nil {
 		return err
 	}
@@ -46,8 +48,8 @@ func Rollback(context, namespace, name string, rev int, wait bool, timeout time.
 	return rb.Run(name)
 }
 
-func Uninstall(context, namespace, name string, wait bool, timeout time.Duration) error {
-	cfg, err := helmConfig(context, namespace)
+func (Helm) Delete(c *kube.Client, name string, wait bool, timeout time.Duration) error {
+	cfg, err := helmConfig(c.Context, c.Namespace)
 	if err != nil {
 		return err
 	}

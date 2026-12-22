@@ -19,23 +19,25 @@ import (
 
 // scope decides which labelled objects to show for `reel <cmd> <release> [part]`.
 //
-//   - default: everything the release owns (its Helm manifest + what those objects
+//   - default: everything the release owns (its recorded manifest + what those objects
 //     create: rs/pods, cronjob jobs, sts pvcs), minus finished cronjob runs.
 //     Leftovers from old revisions that still carry the labels are excluded.
 //   - [part]: narrow to "<release>-<part>", the part's own name, or a component label.
 //   - --finished: include Completed pods / complete Jobs.
 //   - -e/--everything: all of the above plus labelled leftovers.
 //
-// Ownership comes from the manifest, loaded in parallel with the label queries.
+// Ownership comes from the manifest, loaded in parallel with the label queries. With no
+// record of the release (see package release), its labels alone decide.
 type scope struct {
 	rel, part     string
 	compLabels    []string
 	all, finished bool
 	hiddenDone    int // finished pods/jobs hidden
 
-	done  chan struct{}
-	owned *release.Owned
-	err   error
+	done   chan struct{}
+	record *release.Release // nil: no record, labels only
+	owned  *release.Owned
+	err    error
 
 	others map[string]int // parts not matching [part]: root -> objects
 }
@@ -44,16 +46,18 @@ func (a *app) startScope(ctx context.Context, c *kube.Client, rel, part string) 
 	s := &scope{rel: rel, part: part, compLabels: a.cfg.ComponentLabels(), all: a.everything, finished: a.finished || a.everything, done: make(chan struct{}), others: map[string]int{}}
 	go func() {
 		defer close(s.done)
-		r, err := release.Latest(ctx, c, rel)
-		if err != nil {
-			if apierrors.IsNotFound(err) || errors.Is(err, release.ErrNotFound) {
-				fmt.Fprintln(os.Stderr, ui.Dim(fmt.Sprintf("ℹ️  %q isn't a Helm release here, matching by labels", rel)))
-				return
-			}
+		r, err := release.Current(ctx, c, a.sources, rel)
+		switch {
+		case errors.Is(err, release.ErrNotFound):
+			return
+		case apierrors.IsForbidden(err):
+			fmt.Fprintln(os.Stderr, ui.Dim("ℹ️  you can't read release records here, going by labels only"))
+			return
+		case err != nil:
 			s.err = err
 			return
 		}
-		s.owned = release.NewOwned(r)
+		s.record, s.owned = r, release.NewOwned(r)
 	}()
 	return s
 }
@@ -68,7 +72,7 @@ type obj struct {
 // filter returns which objects to keep. Call after wait().
 func (s *scope) filter(objs []obj) []bool {
 	keep := make([]bool, len(objs))
-	if s.owned == nil { // not a Helm release: label matches (+ component) only
+	if s.owned == nil { // no record: label matches (+ component) only
 		for i, o := range objs {
 			keep[i] = s.part == "" || s.hasComponent(o.meta.Labels)
 		}

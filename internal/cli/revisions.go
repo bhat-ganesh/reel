@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -14,18 +15,17 @@ import (
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
 
+	"github.com/bhat-ganesh/reel/internal/kube"
 	"github.com/bhat-ganesh/reel/internal/release"
 	"github.com/bhat-ganesh/reel/internal/ui"
 )
 
-func (a *app) addHelm(root *cobra.Command) {
-	relComp := a.completeRelease
-
-	// ---- ls ----
+// addList adds ls.
+func (a *app) addList(root *cobra.Command) {
 	var allNS bool
 	ls := &cobra.Command{
-		Use: "ls [filter]", Aliases: []string{"list"}, GroupID: "helm",
-		Short: "Releases, newest first (metadata only, no payload decoding)",
+		Use: "ls [filter]", GroupID: "look",
+		Short: "Releases, newest first",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.kube()
@@ -37,7 +37,7 @@ func (a *app) addHelm(root *cobra.Command) {
 			} else {
 				a.where(c, "", "")
 			}
-			rels, err := release.List(cmd.Context(), c, allNS)
+			rels, err := a.list(cmd.Context(), c, allNS)
 			if err != nil {
 				return err
 			}
@@ -53,7 +53,7 @@ func (a *app) addHelm(root *cobra.Command) {
 				if f != "" && !strings.Contains(strings.ToLower(r.Name), f) {
 					continue
 				}
-				row := []string{ui.Bold(r.Name), ui.Dim(strconv.Itoa(r.Revision)), ui.Status(r.Status), ui.Dim(ui.Age(r.Updated))}
+				row := []string{ui.Bold(r.Name), ui.Dim(revOrDash(r.Revision)), ui.Status(orDash(r.Status)), ui.Dim(ui.Age(r.Updated))}
 				if allNS {
 					row = append([]string{r.Namespace}, row...)
 				}
@@ -64,47 +64,16 @@ func (a *app) addHelm(root *cobra.Command) {
 		},
 	}
 	ls.Flags().BoolVarP(&allNS, "all-namespaces", "A", false, "all namespaces")
+	root.AddCommand(ls)
+}
 
-	// ---- status ----
-	var showNotes bool
-	status := &cobra.Command{
-		Use: "status [release]", Aliases: []string{"s", "st"}, GroupID: "helm",
-		Short: "Release status, chart, and notes",
-		Args:  cobra.MaximumNArgs(1), ValidArgsFunction: relComp,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			rel, c, err := a.relClient(ctx, relArg(args, 0))
-			if err != nil {
-				return err
-			}
-			r, err := release.Get(ctx, c, rel, 0)
-			if err != nil {
-				return err
-			}
-			kv := func(k, v string) { fmt.Printf("%s %s\n", ui.Bold(fmt.Sprintf("%-10s", k+":")), v) }
-			kv("Name", r.Name)
-			kv("Namespace", r.Namespace)
-			kv("Revision", strconv.Itoa(r.Version))
-			kv("Status", ui.Status(r.Info.Status)+" "+statusEmoji(r.Info.Status))
-			kv("Chart", r.Chart.Metadata.Name+"-"+r.Chart.Metadata.Version+"  (app "+r.Chart.Metadata.AppVersion+")")
-			kv("Deployed", r.Info.LastDeployed.Local().Format(time.DateTime)+"  ("+ui.Age(r.Info.LastDeployed)+" ago)")
-			kv("Message", r.Info.Description)
-			if n := strings.TrimSpace(r.Info.Notes); n != "" {
-				if showNotes {
-					fmt.Printf("\n%s\n%s\n", ui.Bold("📝 Notes"), n)
-				} else {
-					fmt.Println(ui.Dim(fmt.Sprintf("📝 %d lines of release notes (--notes)", strings.Count(n, "\n")+1)))
-				}
-			}
-			return nil
-		},
-	}
-
-	status.Flags().BoolVar(&showNotes, "notes", false, "print the release notes")
+// addRevisions adds everything that works on a release's recorded revisions.
+func (a *app) addRevisions(root *cobra.Command) {
+	relComp := a.completeRelease
 
 	// ---- hist ----
 	hist := &cobra.Command{
-		Use: "hist [release]", Aliases: []string{"h", "history"}, GroupID: "helm",
+		Use: "hist [release]", Aliases: []string{"h", "history"}, GroupID: "revs",
 		Short: "Revision history",
 		Args:  cobra.MaximumNArgs(1), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -113,7 +82,11 @@ func (a *app) addHelm(root *cobra.Command) {
 			if err != nil {
 				return err
 			}
-			h, err := release.History(ctx, c, rel)
+			t, have, err := release.Track(ctx, c, a.sources, rel)
+			if err != nil {
+				return err
+			}
+			h, err := release.History(ctx, c, t, rel, have)
 			if err != nil {
 				return err
 			}
@@ -126,8 +99,8 @@ func (a *app) addHelm(root *cobra.Command) {
 	var valsRev int
 	var valsAll bool
 	vals := &cobra.Command{
-		Use: "vals [release]", Aliases: []string{"v", "values"}, GroupID: "helm",
-		Short: "Values used for a revision (-a merges chart defaults)",
+		Use: "vals [release]", Aliases: []string{"v", "values"}, GroupID: "revs",
+		Short: "Values it was deployed with (-a adds the defaults)",
 		Args:  cobra.MaximumNArgs(1), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -135,13 +108,13 @@ func (a *app) addHelm(root *cobra.Command) {
 			if err != nil {
 				return err
 			}
-			r, err := release.Get(ctx, c, rel, valsRev)
+			r, err := a.revision(ctx, c, rel, valsRev)
 			if err != nil {
 				return err
 			}
-			v := r.Config
+			v := r.Values
 			if valsAll {
-				v = release.Merge(r.Chart.Values, r.Config)
+				v = release.Merge(r.Defaults, r.Values)
 			}
 			if len(v) == 0 {
 				fmt.Println("{}")
@@ -156,13 +129,13 @@ func (a *app) addHelm(root *cobra.Command) {
 		},
 	}
 	vals.Flags().IntVarP(&valsRev, "revision", "r", 0, "revision (default latest)")
-	vals.Flags().BoolVarP(&valsAll, "all", "a", false, "include chart default values")
+	vals.Flags().BoolVarP(&valsAll, "all", "a", false, "include the default values")
 
-	// ---- man ----
-	var manRev int
-	man := &cobra.Command{
-		Use: "man [release]", Aliases: []string{"m", "manifest"}, GroupID: "helm",
-		Short: "Rendered manifest of a revision",
+	// ---- yaml ----
+	var yamlRev int
+	yamlCmd := &cobra.Command{
+		Use: "yaml [release]", Aliases: []string{"y"}, GroupID: "revs",
+		Short: "The Kubernetes YAML it was deployed as",
 		Args:  cobra.MaximumNArgs(1), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -170,7 +143,7 @@ func (a *app) addHelm(root *cobra.Command) {
 			if err != nil {
 				return err
 			}
-			r, err := release.Get(ctx, c, rel, manRev)
+			r, err := a.revision(ctx, c, rel, yamlRev)
 			if err != nil {
 				return err
 			}
@@ -178,16 +151,16 @@ func (a *app) addHelm(root *cobra.Command) {
 			return err
 		},
 	}
-	man.Flags().IntVarP(&manRev, "revision", "r", 0, "revision (default latest)")
+	yamlCmd.Flags().IntVarP(&yamlRev, "revision", "r", 0, "revision (default latest)")
 
 	// ---- diff ----
-	var diffMan bool
+	var diffYAML bool
 	diff := &cobra.Command{
-		Use: "diff [release] [revA] [revB]", Aliases: []string{"df"}, GroupID: "helm",
-		Short: "What changed between two revisions (values; -m for the manifest)",
+		Use: "diff [release] [revA] [revB]", Aliases: []string{"df"}, GroupID: "revs",
+		Short: "What changed between two revisions (values; -y for the YAML)",
 		Long: `Compares two revisions (the REV numbers from "reel hist"). With no numbers it
 compares the previous revision with the latest; with one it compares that
-revision with the latest. Values by default, the rendered manifest with -m.`,
+revision with the latest. Values by default, the deployed YAML with -y.`,
 		Args: cobra.MaximumNArgs(3), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -208,7 +181,7 @@ revision with the latest. Values by default, the rendered manifest with -m.`,
 			if err != nil {
 				return err
 			}
-			have, err := release.Revisions(ctx, c, rel)
+			t, have, err := release.Track(ctx, c, a.sources, rel)
 			if err != nil {
 				return err
 			}
@@ -227,27 +200,27 @@ revision with the latest. Values by default, the rendered manifest with -m.`,
 			}
 			for _, r := range []int{ra, rb} {
 				if !slices.Contains(have, r) {
-					return fmt.Errorf("revision %d not found (have %d..%d, see reel hist)", r, have[0], latest)
+					return noRevision(r, have)
 				}
 			}
 			var A, B *release.Release
 			var errA, errB error
 			var wg sync.WaitGroup
 			wg.Add(2)
-			go func() { defer wg.Done(); A, errA = release.Get(ctx, c, rel, ra) }()
-			go func() { defer wg.Done(); B, errB = release.Get(ctx, c, rel, rb) }()
+			go func() { defer wg.Done(); A, errA = t.Get(ctx, c, rel, ra) }()
+			go func() { defer wg.Done(); B, errB = t.Get(ctx, c, rel, rb) }()
 			wg.Wait()
 			if err := errors.Join(errA, errB); err != nil {
 				return err
 			}
 			text := func(r *release.Release) (string, error) {
-				if diffMan {
+				if diffYAML {
 					return strings.TrimSpace(r.Manifest) + "\n", nil
 				}
-				if len(r.Config) == 0 {
+				if len(r.Values) == 0 {
 					return "", nil
 				}
-				b, err := yaml.Marshal(r.Config)
+				b, err := yaml.Marshal(r.Values)
 				return string(b), err
 			}
 			ta, err := text(A)
@@ -259,8 +232,8 @@ revision with the latest. Values by default, the rendered manifest with -m.`,
 				return err
 			}
 			what := "values"
-			if diffMan {
-				what = "manifest"
+			if diffYAML {
+				what = "YAML"
 			}
 			out, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
 				A: difflib.SplitLines(ta), B: difflib.SplitLines(tb),
@@ -291,13 +264,13 @@ revision with the latest. Values by default, the rendered manifest with -m.`,
 			return nil
 		},
 	}
-	diff.Flags().BoolVarP(&diffMan, "manifest", "m", false, "compare the rendered manifest instead of the values")
+	diff.Flags().BoolVarP(&diffYAML, "yaml", "y", false, "compare the deployed YAML instead of the values")
 
 	// ---- roll ----
 	var noWait bool
 	var timeout time.Duration
 	roll := &cobra.Command{
-		Use: "roll [release] [revision]", Aliases: []string{"rb", "rollback"}, GroupID: "helm",
+		Use: "roll [release] [revision]", Aliases: []string{"rb", "rollback"}, GroupID: "act",
 		Short: "Roll back (pick a revision if omitted), with confirmation",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -306,11 +279,15 @@ revision with the latest. Values by default, the rendered manifest with -m.`,
 			if err != nil {
 				return err
 			}
-			h, err := release.History(ctx, c, rel)
+			t, have, err := release.Track(ctx, c, a.sources, rel)
 			if err != nil {
 				return err
 			}
-			cur := h[len(h)-1].Version
+			h, err := release.History(ctx, c, t, rel, have)
+			if err != nil {
+				return err
+			}
+			cur := h[len(h)-1].Revision
 			rev := 0
 			if s := relArg(args, 1); s != "" {
 				if rev, err = strconv.Atoi(s); err != nil {
@@ -325,7 +302,7 @@ revision with the latest. Values by default, the rendered manifest with -m.`,
 				revs := make([]int, 0, len(h)-1)
 				for i := len(h) - 2; i >= 0; i-- { // newest first, skip current
 					items = append(items, strings.Join(rows[i+1], "  "))
-					revs = append(revs, h[i].Version)
+					revs = append(revs, h[i].Revision)
 				}
 				i, err := ui.Pick("rollback to", items, "")
 				if err != nil {
@@ -337,7 +314,7 @@ revision with the latest. Values by default, the rendered manifest with -m.`,
 				return ui.ErrAborted
 			}
 			fmt.Fprintln(os.Stderr, ui.Dim("⏳ rolling back…"))
-			if err := release.Rollback(c.Context, c.Namespace, rel, rev, !noWait, timeout); err != nil {
+			if err := t.Rollback(c, rel, rev, !noWait, timeout); err != nil {
 				return err
 			}
 			fmt.Println("✅ " + ui.Green("rolled back ") + rel + fmt.Sprintf(" to revision %d (now rev %d)", rev, cur+1))
@@ -351,8 +328,8 @@ revision with the latest. Values by default, the rendered manifest with -m.`,
 	var delNoWait bool
 	var delTimeout time.Duration
 	del := &cobra.Command{
-		Use: "del [release]", Aliases: []string{"uninstall"}, GroupID: "helm",
-		Short: "Uninstall (type the release name to confirm)",
+		Use: "del [release]", Aliases: []string{"delete"}, GroupID: "act",
+		Short: "Delete the whole release (type its name to confirm)",
 		Args:  cobra.MaximumNArgs(1), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -360,26 +337,26 @@ revision with the latest. Values by default, the rendered manifest with -m.`,
 			if err != nil {
 				return err
 			}
-			revs, err := release.Revisions(ctx, c, rel)
+			t, revs, err := release.Track(ctx, c, a.sources, rel)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(os.Stderr, ui.Red(fmt.Sprintf("⚠️  This UNINSTALLS %s (rev %d) from %s/%s.", rel, revs[len(revs)-1], c.Context, c.Namespace)))
+			fmt.Fprintln(os.Stderr, ui.Red(fmt.Sprintf("⚠️  This DELETES %s (rev %d) and everything in it from %s/%s.", rel, revs[len(revs)-1], c.Context, c.Namespace)))
 			if !ui.ConfirmTyped("Type the release name to confirm: ", rel) {
 				return ui.ErrAborted
 			}
-			if err := release.Uninstall(c.Context, c.Namespace, rel, !delNoWait, delTimeout); err != nil {
+			if err := t.Delete(c, rel, !delNoWait, delTimeout); err != nil {
 				return err
 			}
 			a.forgetReleaseCache()
-			fmt.Println("🧨 " + ui.Green("uninstalled ") + rel)
+			fmt.Println("🧨 " + ui.Green("deleted ") + rel)
 			return nil
 		},
 	}
 	del.Flags().BoolVar(&delNoWait, "no-wait", false, "don't wait for resources to be deleted")
 	del.Flags().DurationVar(&delTimeout, "timeout", 10*time.Minute, "wait timeout")
 
-	root.AddCommand(ls, status, hist, vals, man, diff, roll, del)
+	root.AddCommand(hist, diff, yamlCmd, vals, roll, del)
 }
 
 func statusEmoji(s string) string {
@@ -395,10 +372,75 @@ func statusEmoji(s string) string {
 }
 
 func historyRows(h []*release.Release) [][]string {
-	rows := [][]string{{"REV", "UPDATED", "STATUS", "CHART", "APP", "DESCRIPTION"}}
+	rows := [][]string{{"REV", "UPDATED", "STATUS", "PACKAGE", "APP", "DESCRIPTION"}}
 	for _, r := range h {
-		rows = append(rows, []string{ui.Bold(strconv.Itoa(r.Version)), ui.Dim(r.Info.LastDeployed.Local().Format("2006-01-02 15:04")),
-			ui.Status(r.Info.Status), r.Chart.Metadata.Name + "-" + r.Chart.Metadata.Version, ui.Cyan(r.Chart.Metadata.AppVersion), r.Info.Description})
+		rows = append(rows, []string{ui.Bold(strconv.Itoa(r.Revision)), ui.Dim(r.Updated.Local().Format("2006-01-02 15:04")),
+			ui.Status(r.Status), r.Package, ui.Cyan(r.AppVersion), r.Message})
 	}
 	return rows
+}
+
+// revision fetches one recorded revision (0 = newest).
+func (a *app) revision(ctx context.Context, c *kube.Client, rel string, rev int) (*release.Release, error) {
+	t, have, err := release.Track(ctx, c, a.sources, rel)
+	if err != nil {
+		return nil, err
+	}
+	if rev == 0 {
+		rev = have[len(have)-1]
+	} else if !slices.Contains(have, rev) {
+		return nil, noRevision(rev, have)
+	}
+	return t.Get(ctx, c, rel, rev)
+}
+
+func noRevision(rev int, have []int) error {
+	return fmt.Errorf("revision %d not found (have %d..%d, see reel hist)", rev, have[0], have[len(have)-1])
+}
+
+// list is release.List plus a note on stderr when one of the sources couldn't answer.
+func (a *app) list(ctx context.Context, c *kube.Client, allNS bool) ([]release.Summary, error) {
+	rels, warn, err := release.List(ctx, c, a.sources, allNS)
+	if warn != nil {
+		fmt.Fprintln(os.Stderr, ui.Dim("⚠️  the list may be incomplete: "+warn.Error()))
+	}
+	return rels, err
+}
+
+// releaseLine sums up the release: what's running, and a newer revision that isn't.
+func releaseLine(r *release.Release) string {
+	show := r
+	if r.Newest != nil {
+		show = r.Newest
+	}
+	sep := ui.Dim(" · ")
+	s := strings.TrimSpace(statusEmoji(show.Status)+" "+ui.Status(show.Status)) + sep + fmt.Sprintf("rev %d", show.Revision)
+	if show.Package != "" {
+		s += sep + show.Package
+	}
+	if show.AppVersion != "" {
+		s += ui.Dim(" (app " + show.AppVersion + ")")
+	}
+	s += sep + ui.Dim(ui.Age(show.Updated)+" ago")
+	if show.Status != "deployed" && show.Message != "" {
+		s += "\n   " + ui.Yellow(show.Message)
+	}
+	if r.Newest != nil {
+		s += "\n   " + ui.Dim(fmt.Sprintf("showing rev %d, the last one that deployed (%s ago)", r.Revision, ui.Age(r.Updated)))
+	}
+	return s
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func revOrDash(n int) string {
+	if n == 0 {
+		return "-"
+	}
+	return strconv.Itoa(n)
 }

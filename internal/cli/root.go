@@ -27,6 +27,7 @@ type app struct {
 	colorMode  string
 	finished   bool
 	client     *kube.Client
+	sources    []release.Source
 }
 
 // Execute runs reel.
@@ -36,24 +37,25 @@ func Execute(version string) int {
 		fmt.Fprintln(os.Stderr, "reel: config:", err)
 		return 1
 	}
-	a := &app{cfg: cfg}
+	a := &app{cfg: cfg, sources: release.Sources(cfg.Selectors)}
 
 	root := &cobra.Command{
-		Use:   "reel",
-		Short: "🎣 Reel in a Helm release: resources, logs, shells, values and rollbacks, fast.",
-		Long: `🎣 reel works on one Helm release at a time, fast, even in huge namespaces.
+		Use:   "reel [release] [part]",
+		Short: "🎣 Reel in a release: its resources, logs, shells, history and rollbacks, fast.",
+		Long: `🎣 reel in a release: everything it owns, fast, even in huge namespaces.
 
-<release> can be a name, "." (fuzzy-match your current git branch), or omitted
-for a fuzzy picker.
+  reel my-app          what's in it, and how it's doing
+  reel logs my-app     then any command below, on that release
 
-By default you get everything the release owns (its Helm manifest and what that
-creates), minus finished cronjob runs (--finished shows them). Narrow to one
-part with [part] ("reel logs api worker" → api-worker, or a component label).
--e adds leftovers from old revisions that still carry the release's labels.
+<release> can be a name, "." (fuzzy-match your current git branch), or left out
+of any command for a fuzzy picker. Narrow to one part with [part]: "reel logs
+my-app worker" → my-app-worker, or a component label.
 
-Cluster/namespace: -C/--context and -n on any command; otherwise
-$REEL_CONTEXT/$REEL_NAMESPACE, then config, then your kubeconfig's current
-context and namespace.`,
+Finished job runs are hidden (--finished shows them), and so are leftovers of
+old revisions (-e shows those too).
+
+Cluster/namespace: -C and -n on any command; otherwise $REEL_CONTEXT and
+$REEL_NAMESPACE, then config, then your kubeconfig's current ones.`,
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -72,9 +74,12 @@ context and namespace.`,
 
 	styleHelp(root) // colored help/usage, aliases shown next to command names
 
-	root.AddGroup(&cobra.Group{ID: "kube", Title: "Kubernetes:"}, &cobra.Group{ID: "helm", Title: "Helm:"})
-	a.addKube(root)
-	a.addHelm(root)
+	cobra.EnableCommandSorting = false // keep the order below, it's by how often you need them
+	root.SuggestionsMinimumDistance = 2
+	root.AddGroup(&cobra.Group{ID: "look", Title: "Look:"}, &cobra.Group{ID: "act", Title: "Act (asks first where it changes things):"}, &cobra.Group{ID: "revs", Title: "What changed:"})
+	a.addList(root)
+	a.addCommands(root)
+	a.addRevisions(root)
 	a.addCustom(root)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -120,7 +125,7 @@ func (a *app) release(ctx context.Context, arg string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	rels, err := release.List(ctx, c, false)
+	rels, err := a.list(ctx, c, false)
 	if err != nil {
 		return "", err
 	}
@@ -228,7 +233,7 @@ func (a *app) completeRelease(cmd *cobra.Command, args []string, _ string) ([]st
 			return strings.Fields(string(b)), cobra.ShellCompDirectiveNoFileComp
 		}
 	}
-	rels, err := release.List(cmd.Context(), c, false)
+	rels, _, err := release.List(cmd.Context(), c, a.sources, false)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}

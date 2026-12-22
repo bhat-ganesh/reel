@@ -3,8 +3,6 @@ package release
 import (
 	"bufio"
 	"bytes"
-	"context"
-	"fmt"
 	"io"
 	"sort"
 	"strings"
@@ -53,7 +51,7 @@ func NewOwned(r *Release) *Owned {
 	o := &Owned{objs: map[string]map[string]bool{}, types: map[string]kube.Resource{}}
 	o.addManifest(r.Manifest)
 	for _, h := range r.Hooks {
-		o.addManifest(h.Manifest)
+		o.addManifest(h)
 	}
 	return o
 }
@@ -212,25 +210,4 @@ func isDigits(s string) bool {
 		}
 	}
 	return true
-}
-
-// Latest decodes the deployed revision in one call, falling back to the newest revision.
-func Latest(ctx context.Context, c *kube.Client, name string) (*Release, error) {
-	l, err := c.CS.CoreV1().Secrets(c.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "owner=helm,status=deployed,name=" + name})
-	if err != nil {
-		return nil, err
-	}
-	var best []byte
-	bestRev := -1
-	for _, s := range l.Items {
-		var rev int
-		_, _ = fmt.Sscan(s.Labels["version"], &rev)
-		if rev > bestRev {
-			bestRev, best = rev, s.Data["release"]
-		}
-	}
-	if best != nil {
-		return decode(best)
-	}
-	return Get(ctx, c, name, 0)
 }

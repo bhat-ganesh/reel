@@ -42,9 +42,7 @@ func owner(kind, name string) []metav1.OwnerReference {
 
 func TestOwned(t *testing.T) {
 	r := &Release{Manifest: manifest}
-	r.Hooks = append(r.Hooks, struct {
-		Manifest string `json:"manifest"`
-	}{Manifest: "kind: Job\nmetadata:\n  name: migrate\n"})
+	r.Hooks = append(r.Hooks, "kind: Job\nmetadata:\n  name: migrate\n")
 	o := NewOwned(r)
 
 	cases := []struct {

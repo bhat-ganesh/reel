@@ -1,4 +1,4 @@
-// reel 🎣: reel in a Helm release, fast.
+// reel 🎣: reel in a release, fast.
 package main
 
 import (

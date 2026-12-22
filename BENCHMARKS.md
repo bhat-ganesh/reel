@@ -9,9 +9,9 @@ brew install hyperfine
 CONTEXT=my-ctx NAMESPACE=my-ns RELEASE=my-release ./scripts/bench.sh > bench.md
 ```
 
-## Results (reel v0.1.2, Dec 2026; `res` is now `rel`)
+## Results (reel v0.1.2, Dec 2026)
 
-Cluster namespace with **481 releases**, release `<release>`, 5 runs each (after 1 warmup), via [hyperfine](https://github.com/sharkdp/hyperfine).
+Cluster namespace with **481 releases**, release `<release>`, 5 runs each (after 1 warmup), via [hyperfine](https://github.com/sharkdp/hyperfine). Since then `reel status` became the first line of `reel <release>`, and `reel man` became `reel yaml`.
 
 #### List releases
 

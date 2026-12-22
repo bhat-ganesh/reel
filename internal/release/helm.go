@@ -1,10 +1,9 @@
-// Package release reads Helm releases straight from their storage secrets.
-//
+package release
+
 // Helm stores each revision as Secret "sh.helm.release.v1.<name>.v<rev>" with labels
 // owner=helm, name, version, status (and modifiedAt). Listing only needs those
 // labels, so we fetch metadata and never download or decode release payloads,
 // which is what makes `helm list` slow on namespaces with hundreds of releases.
-package release
 
 import (
 	"bytes"
@@ -12,35 +11,29 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"sort"
 	"strconv"
-	"sync"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/bhat-ganesh/reel/internal/kube"
 )
 
-// ErrNotFound means no Helm release with that name exists in the namespace.
-var ErrNotFound = errors.New("helm release not found")
+// Helm reads releases straight from Helm's storage secrets.
+type Helm struct{}
+
+var _ Tracker = Helm{}
 
 var secretsGVR = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
 
-// Summary is one release, as far as labels can tell.
-type Summary struct {
-	Name, Namespace, Status string
-	Revision                int
-	Updated                 time.Time
-}
-
-// List returns the latest revision of every release (newest first).
+// List returns the latest revision of every release.
 // Superseded revisions are filtered server-side.
-func List(ctx context.Context, c *kube.Client, allNamespaces bool) ([]Summary, error) {
+func (Helm) List(ctx context.Context, c *kube.Client, allNamespaces bool) ([]Summary, error) {
 	ns := c.Namespace
 	if allNamespaces {
 		ns = metav1.NamespaceAll
@@ -68,21 +61,18 @@ func List(ctx context.Context, c *kube.Client, allNamespaces bool) ([]Summary, e
 	for _, s := range latest {
 		out = append(out, s)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Updated.After(out[j].Updated) })
 	return out, nil
 }
 
-// Release is the subset of Helm's release JSON that reel uses.
-type Release struct {
+// helmRelease is the subset of Helm's release JSON that reel uses.
+type helmRelease struct {
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"`
 	Version   int    `json:"version"`
 	Info      struct {
-		FirstDeployed time.Time `json:"first_deployed"`
-		LastDeployed  time.Time `json:"last_deployed"`
-		Description   string    `json:"description"`
-		Status        string    `json:"status"`
-		Notes         string    `json:"notes"`
+		LastDeployed time.Time `json:"last_deployed"`
+		Description  string    `json:"description"`
+		Status       string    `json:"status"`
 	} `json:"info"`
 	Chart struct {
 		Metadata struct {
@@ -99,15 +89,61 @@ type Release struct {
 	} `json:"hooks"`
 }
 
-// Get decodes one revision (rev <= 0 means latest).
-func Get(ctx context.Context, c *kube.Client, name string, rev int) (*Release, error) {
-	if rev <= 0 {
-		revs, err := Revisions(ctx, c, name)
+func (h *helmRelease) release() *Release {
+	r := &Release{
+		Name: h.Name, Namespace: h.Namespace, Revision: h.Version,
+		Status: h.Info.Status, Message: h.Info.Description, Updated: h.Info.LastDeployed,
+		Package: h.Chart.Metadata.Name + "-" + h.Chart.Metadata.Version, AppVersion: h.Chart.Metadata.AppVersion,
+		Values: h.Config, Defaults: h.Chart.Values, Manifest: h.Manifest,
+	}
+	for _, hk := range h.Hooks {
+		r.Hooks = append(r.Hooks, hk.Manifest)
+	}
+	return r
+}
+
+// Current gets the deployed revision and any newer failed/pending one in a single request.
+func (h Helm) Current(ctx context.Context, c *kube.Client, name string) (*Release, error) {
+	l, err := c.CS.CoreV1().Secrets(c.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "owner=helm,status!=superseded,name=" + name})
+	if err != nil {
+		return nil, err
+	}
+	deployed, newest := pickCurrent(l.Items)
+	switch {
+	case newest == nil: // every revision is superseded: rare, but Helm can end up there
+		revs, err := h.Revisions(ctx, c, name)
 		if err != nil {
 			return nil, err
 		}
-		rev = revs[len(revs)-1]
+		return h.Get(ctx, c, name, revs[len(revs)-1])
+	case deployed == nil || deployed == newest:
+		return decode(newest.Data["release"])
 	}
+	r, err := decode(deployed.Data["release"])
+	if err != nil {
+		return nil, err
+	}
+	r.Newest, err = decode(newest.Data["release"])
+	return r, err
+}
+
+// pickCurrent returns the highest deployed revision and the highest revision overall.
+func pickCurrent(items []corev1.Secret) (deployed, newest *corev1.Secret) {
+	rev := func(s *corev1.Secret) int { n, _ := strconv.Atoi(s.Labels["version"]); return n }
+	for i := range items {
+		s := &items[i]
+		if newest == nil || rev(s) > rev(newest) {
+			newest = s
+		}
+		if s.Labels["status"] == "deployed" && (deployed == nil || rev(s) > rev(deployed)) {
+			deployed = s
+		}
+	}
+	return deployed, newest
+}
+
+// Get decodes one revision.
+func (Helm) Get(ctx context.Context, c *kube.Client, name string, rev int) (*Release, error) {
 	s, err := c.CS.CoreV1().Secrets(c.Namespace).Get(ctx, fmt.Sprintf("sh.helm.release.v1.%s.v%d", name, rev), metav1.GetOptions{})
 	if err != nil {
 		return nil, err
@@ -116,7 +152,7 @@ func Get(ctx context.Context, c *kube.Client, name string, rev int) (*Release, e
 }
 
 // Revisions returns a release's revision numbers, ascending (metadata only).
-func Revisions(ctx context.Context, c *kube.Client, name string) ([]int, error) {
+func (Helm) Revisions(ctx context.Context, c *kube.Client, name string) ([]int, error) {
 	l, err := c.Meta.Resource(secretsGVR).Namespace(c.Namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: "owner=helm,name=" + name,
 	})
@@ -130,48 +166,10 @@ func Revisions(ctx context.Context, c *kube.Client, name string) ([]int, error) 
 		}
 	}
 	if len(revs) == 0 {
-		return nil, fmt.Errorf("%w: %q in %s/%s", ErrNotFound, name, c.Context, c.Namespace)
+		return nil, ErrNotFound
 	}
 	sort.Ints(revs)
 	return revs, nil
-}
-
-// History decodes every revision in parallel, ascending.
-func History(ctx context.Context, c *kube.Client, name string) ([]*Release, error) {
-	revs, err := Revisions(ctx, c, name)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*Release, len(revs))
-	errs := make([]error, len(revs))
-	forEach(len(revs), historyConcurrency, func(i int) {
-		out[i], errs[i] = Get(ctx, c, name, revs[i])
-	})
-	for _, e := range errs {
-		if e != nil {
-			return nil, e
-		}
-	}
-	return out, nil
-}
-
-// historyConcurrency bounds the parallel revision fetches, so a release with a very long
-// history can't turn into thousands of simultaneous requests.
-const historyConcurrency = 8
-
-// forEach runs fn(0..n-1) with at most limit running at once and waits for all of them.
-func forEach(n, limit int, fn func(i int)) {
-	sem := make(chan struct{}, limit)
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		sem <- struct{}{}
-		wg.Add(1)
-		go func(i int) {
-			defer func() { <-sem; wg.Done() }()
-			fn(i)
-		}(i)
-	}
-	wg.Wait()
 }
 
 // decode: secret data -> base64 -> (gzip) -> JSON.
@@ -189,31 +187,9 @@ func decode(data []byte) (*Release, error) {
 			return nil, err
 		}
 	}
-	var r Release
+	var r helmRelease
 	if err := json.Unmarshal(b, &r); err != nil {
 		return nil, fmt.Errorf("decode release json: %w", err)
 	}
-	return &r, nil
-}
-
-// Merge deep-merges overrides onto base (like Helm's computed values; nulls delete).
-func Merge(base, over map[string]any) map[string]any {
-	out := make(map[string]any, len(base))
-	for k, v := range base {
-		out[k] = v
-	}
-	for k, v := range over {
-		if v == nil {
-			delete(out, k)
-			continue
-		}
-		if bm, ok := out[k].(map[string]any); ok {
-			if om, ok := v.(map[string]any); ok {
-				out[k] = Merge(bm, om)
-				continue
-			}
-		}
-		out[k] = v
-	}
-	return out
+	return r.release(), nil
 }

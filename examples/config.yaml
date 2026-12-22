@@ -6,7 +6,8 @@ context: my-review-cluster
 namespace: review
 
 # How to find a release's objects. {release} = release name. All selectors are
-# queried in parallel and merged, which covers sub-charts using other conventions.
+# queried in parallel and merged, which covers parts that use other conventions.
+# They also decide which releases `reel ls` finds when no tool recorded them.
 selectors:
   - app.kubernetes.io/instance={release}
   - release={release}
@@ -15,7 +16,8 @@ selectors:
 # `component` and `app.kubernetes.io/component` are always checked, so most setups can skip this.
 # componentLabel: tier
 
-# Extra types for `reel rel` (group/version/resource; core = v1/<resource>).
+# Extra types to show in a release (group/version/resource; core = v1/<resource>).
+# Custom resources in the recorded manifest are found automatically.
 # Types the cluster doesn't have are skipped silently.
 resources:
   - gateway.envoyproxy.io/v1alpha1/backendtrafficpolicies

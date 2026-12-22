@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,55 +25,46 @@ import (
 	"github.com/bhat-ganesh/reel/internal/ui"
 )
 
-func (a *app) addKube(root *cobra.Command) {
-	relComp := func(cmd *cobra.Command, args []string, s string) ([]string, cobra.ShellCompDirective) {
-		return a.completeRelease(cmd, args, s)
-	}
+func (a *app) addCommands(root *cobra.Command) {
+	relComp := a.completeRelease
 
-	// ---- rel ----
+	// ---- rel: also what plain `reel <release>` runs ----
 	var wide bool
-	res := &cobra.Command{
-		Use: "rel [release] [part]", Aliases: []string{"r", "res"}, GroupID: "kube",
-		Short: "A release's resources: pods, svc, deploys, jobs, routes… (parallel)",
+	wideFlag := func(cmd *cobra.Command) {
+		cmd.Flags().BoolVarP(&wide, "wide", "o", false, "extra (wide) columns and idle ReplicaSets")
+	}
+	rel := &cobra.Command{
+		Use: "rel [release] [part]", Aliases: []string{"r"}, GroupID: "look",
+		Short: "Everything in a release (same as `reel <release>`)",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			part := relArg(args, 1)
-			rel, c, err := a.relClient(ctx, relArg(args, 0), part)
-			if err != nil {
-				return err
-			}
-			tables, sc, err := a.scopedTables(ctx, c, rel, part)
-			if err != nil {
-				return err
-			}
-			tables = sc.dropFinishedRows(tables)
-			owned := sc.owned
-			if !wide && !a.everything {
-				tables = hideIdleReplicaSets(tables)
-			}
-			if len(tables) == 0 {
-				if owned == nil {
-					return fmt.Errorf("nothing found for %q in %s/%s (selectors: %s)", rel, c.Context, c.Namespace, strings.Join(a.cfg.SelectorsFor(rel), " | "))
-				}
-				return sc.noneErr("resources")
-			}
-			for i, t := range tables {
-				if i > 0 {
-					fmt.Println()
-				}
-				printTable(os.Stdout, t, wide, true)
-			}
-			sc.printHint()
-			return nil
+			return a.showRelease(cmd.Context(), relArg(args, 0), relArg(args, 1), wide)
 		},
 	}
-	res.Flags().BoolVarP(&wide, "wide", "o", false, "extra (wide) columns and idle ReplicaSets")
+	wideFlag(rel)
+	wideFlag(root)
+	root.Args, root.ValidArgsFunction = cobra.MaximumNArgs(2), relComp
+	root.RunE = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return cmd.Help()
+		}
+		err := a.showRelease(cmd.Context(), args[0], relArg(args, 1), wide)
+		if errors.Is(err, errNothing) {
+			return didYouMean(root, args[0], err)
+		}
+		return err
+	}
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		if cmd == root && len(os.Args) > 1 { // `reel lgos my-app -a`: root doesn't know -a
+			return didYouMean(root, os.Args[1], err)
+		}
+		return err
+	})
 
 	// ---- pods ----
 	var watch, podsWide bool
 	pods := &cobra.Command{
-		Use: "pods [release] [part]", Aliases: []string{"p"}, GroupID: "kube",
+		Use: "pods [release] [part]", Aliases: []string{"p"}, GroupID: "look",
 		Short: "Pods of a release, -w to watch, -o for wide",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -158,7 +150,7 @@ func (a *app) addKube(root *cobra.Command) {
 		since                   time.Duration
 	)
 	logs := &cobra.Command{
-		Use: "logs [release] [part]", Aliases: []string{"l"}, GroupID: "kube",
+		Use: "logs [release] [part]", Aliases: []string{"l"}, GroupID: "look",
 		Short: "Follow logs: pick a pod, or -a for every pod at once",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -222,7 +214,7 @@ func (a *app) addKube(root *cobra.Command) {
 	var execCtr string
 	var noTTY bool
 	execCmd := &cobra.Command{
-		Use: "exec [release] [part] [-- command...]", Aliases: []string{"x", "sh"}, GroupID: "kube",
+		Use: "exec [release] [part] [-- command...]", Aliases: []string{"x", "sh"}, GroupID: "act",
 		Short: "Shell (or command) in a pod",
 		Args:  cobra.ArbitraryArgs, ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -256,7 +248,7 @@ func (a *app) addKube(root *cobra.Command) {
 	// ---- desc ----
 	var decode bool
 	desc := &cobra.Command{
-		Use: "desc [release] [part]", Aliases: []string{"d"}, GroupID: "kube",
+		Use: "desc [release] [part]", Aliases: []string{"d"}, GroupID: "look",
 		Short: "Describe anything in a release: pick a type, then an object (-x decodes Secrets)",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -275,7 +267,7 @@ func (a *app) addKube(root *cobra.Command) {
 	var warnOnly bool
 	var limit int
 	ev := &cobra.Command{
-		Use: "ev [release] [part]", Aliases: []string{"e", "events"}, GroupID: "kube",
+		Use: "ev [release] [part]", Aliases: []string{"e", "events"}, GroupID: "look",
 		Short: "Recent events for a release's objects",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -341,7 +333,7 @@ func (a *app) addKube(root *cobra.Command) {
 	// ---- pf ----
 	var local int
 	pf := &cobra.Command{
-		Use: "pf [release] [port]", Aliases: []string{"f", "port-forward"}, GroupID: "kube",
+		Use: "pf [release] [port]", Aliases: []string{"f", "port-forward"}, GroupID: "act",
 		Short: "Port-forward to one of the release's services",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -363,7 +355,7 @@ func (a *app) addKube(root *cobra.Command) {
 
 	// ---- restart ----
 	restart := &cobra.Command{
-		Use: "restart [release] [part]", Aliases: []string{"rs"}, GroupID: "kube",
+		Use: "restart [release] [part]", Aliases: []string{"rs"}, GroupID: "act",
 		Short: "Rollout-restart deployments/statefulsets you pick",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -379,7 +371,7 @@ func (a *app) addKube(root *cobra.Command) {
 	// ---- kill ----
 	var force bool
 	kill := &cobra.Command{
-		Use: "kill [release] [part]", Aliases: []string{"k"}, GroupID: "kube",
+		Use: "kill [release] [part]", Aliases: []string{"k"}, GroupID: "act",
 		Short: "Delete pods you pick (their controller recreates them)",
 		Args:  cobra.MaximumNArgs(2), ValidArgsFunction: relComp,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -393,7 +385,7 @@ func (a *app) addKube(root *cobra.Command) {
 	}
 	kill.Flags().BoolVar(&force, "force", false, "delete immediately (grace period 0)")
 
-	root.AddCommand(res, pods, logs, execCmd, desc, ev, pf, restart, kill)
+	root.AddCommand(rel, pods, logs, desc, ev, execCmd, pf, restart, kill)
 }
 
 // addCustom turns config `commands:` into subcommands (e.g. `reel rails <release>`).
@@ -401,13 +393,24 @@ func (a *app) addCustom(root *cobra.Command) {
 	if len(a.cfg.Commands) == 0 {
 		return
 	}
-	root.AddGroup(&cobra.Group{ID: "custom", Title: "Your commands (config):"})
+	root.AddGroup(&cobra.Group{ID: "custom", Title: "Yours (from config):"})
 	names := make([]string, 0, len(a.cfg.Commands))
 	for n := range a.cfg.Commands {
 		names = append(names, n)
 	}
 	sort.Strings(names)
+	taken := map[string]bool{"help": true, "completion": true}
+	for _, c := range root.Commands() {
+		taken[c.Name()] = true
+		for _, al := range c.Aliases {
+			taken[al] = true
+		}
+	}
 	for _, name := range names {
+		if taken[name] {
+			fmt.Fprintln(os.Stderr, ui.Dim(fmt.Sprintf("⚠️  config command %q skipped: reel already has a command or alias with that name", name)))
+			continue
+		}
 		cc := a.cfg.Commands[name]
 		short := cc.Description
 		if short == "" {
@@ -452,6 +455,50 @@ func (a *app) addCustom(root *cobra.Command) {
 }
 
 // ---- helpers ----
+
+// errNothing: neither a record nor a single labelled object for that name.
+var errNothing = errors.New("nothing found")
+
+// didYouMean adds a hint when what looked like a release name is close to a command.
+func didYouMean(root *cobra.Command, word string, err error) error {
+	if near := root.SuggestionsFor(word); len(near) > 0 {
+		return fmt.Errorf("%w\n      did you mean the command `reel %s`?", err, strings.Join(near, "` or `reel "))
+	}
+	return err
+}
+
+// showRelease prints the release's state and every resource in it.
+func (a *app) showRelease(ctx context.Context, arg, part string, wide bool) error {
+	rel, c, err := a.relClient(ctx, arg, part)
+	if err != nil {
+		return err
+	}
+	tables, sc, err := a.scopedTables(ctx, c, rel, part)
+	if err != nil {
+		return err
+	}
+	tables = sc.dropFinishedRows(tables)
+	if !wide && !a.everything {
+		tables = hideIdleReplicaSets(tables)
+	}
+	if sc.record != nil {
+		fmt.Fprintln(os.Stderr, releaseLine(sc.record)+"\n")
+	}
+	if len(tables) == 0 {
+		if sc.owned == nil {
+			return fmt.Errorf("%w for %q in %s/%s (looked for %s)", errNothing, strings.TrimSpace(rel+" "+part), c.Context, c.Namespace, strings.Join(a.cfg.SelectorsFor(rel), " or "))
+		}
+		return sc.noneErr("resources")
+	}
+	for i, t := range tables {
+		if i > 0 {
+			fmt.Println()
+		}
+		printTable(os.Stdout, t, wide, true)
+	}
+	sc.printHint()
+	return nil
+}
 
 // colorCopy streams logs line by line with color, flushing whenever the
 // input has nothing more buffered so `follow` stays live.
@@ -540,8 +587,6 @@ func hideIdleReplicaSets(ts []*kube.Table) []*kube.Table {
 	return out
 }
 
-// addUnlabelled fetches manifest objects the label selectors missed (charts
-// don't always label everything) and merges them in, keeping rs order.
 // withManifestTypes appends the custom resource types the release's manifest contains
 // (and reel doesn't already list), so CRDs appear without config.
 func withManifestTypes(rs []kube.Resource, owned *release.Owned) []kube.Resource {
@@ -558,6 +603,8 @@ func withManifestTypes(rs []kube.Resource, owned *release.Owned) []kube.Resource
 	return out
 }
 
+// addUnlabelled fetches manifest objects the label selectors missed (not everything
+// gets labelled) and merges them in, keeping rs order.
 func addUnlabelled(ctx context.Context, c *kube.Client, rs []kube.Resource, tables []*kube.Table, owned *release.Owned) []*kube.Table {
 	have := map[string]map[string]bool{}
 	byRes := map[string]*kube.Table{}

@@ -39,7 +39,7 @@ type Config struct {
 	// conventions ("app.kubernetes.io/component" and "component") are always checked.
 	ComponentLabel string `json:"componentLabel"`
 
-	// Resources are extra types for `reel rel`, as group/version/resource
+	// Resources are extra types to show in a release, as group/version/resource
 	// (core types: v1/<resource>). Types missing from the cluster are skipped.
 	Resources []string `json:"resources"`
 

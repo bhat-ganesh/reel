@@ -32,7 +32,7 @@ bench() { # title, then commands
   jq -r --arg rel "$RELEASE" --arg ctx "$CONTEXT" --arg ns "$NAMESPACE" '
     (.results | map(select(.command | test("^\\S*reel ")))[0].summary.time_wall_clock.mean) as $reel
     | .results[]
-    | .command |= (gsub($rel; "<release>") | gsub(" --kube-context " + $ctx + " -n " + $ns; "") | gsub(" --context " + $ctx + " -n " + $ns; "") | gsub(" -C " + $ctx + " -n " + $ns; "") | gsub("\\S*/reel "; "reel ") | sub("^sh -c "; "") | gsub("'"; "") | gsub(" +$"; "") | gsub("\\|"; "\\|"))
+    | .command |= (gsub($rel; "<release>") | gsub(" --kube-context " + $ctx + " -n " + $ns; "") | gsub(" --context " + $ctx + " -n " + $ns; "") | gsub(" -C " + $ctx + " -n " + $ns; "") | gsub("\\S*/reel "; "reel ") | sub("^sh -c "; "") | gsub("\u0027"; "") | gsub(" +$"; "") | gsub("\\|"; "\\|"))
     | .summary as $s
     | "| `\(.command)` | \($s.time_wall_clock.mean * 1000 | round) ms | \($s.time_wall_clock.stddev * 1000 | round) | \($s.memory_peak_resident.mean / 1048576 | round) MB | \(if $reel then (($s.time_wall_clock.mean / $reel * 10 | round) / 10 | tostring) + "×" else "-" end) |"
   ' "$TMP/r.json"
@@ -46,16 +46,13 @@ bench "List releases" \
 bench "Everything in one release" \
   "$R rel $RELEASE" \
   "env REEL_NO_TOKEN_CACHE=1 $R rel $RELEASE" \
+  "$H status $RELEASE" \
   "$K get $TYPES -l $SELECTOR=$RELEASE" \
   "sh -c '$H get manifest $RELEASE | $K get -f - '"
 
 bench "Pods of a release" \
   "$R pods $RELEASE" \
   "$K get pods -o wide -l $SELECTOR=$RELEASE"
-
-bench "Release status" \
-  "$R status $RELEASE" \
-  "$H status $RELEASE"
 
 bench "Revision history" \
   "$R hist $RELEASE" \
@@ -66,7 +63,7 @@ bench "Values" \
   "$H get values $RELEASE"
 
 bench "Rendered manifest" \
-  "$R man $RELEASE" \
+  "$R yaml $RELEASE" \
   "$H get manifest $RELEASE"
 
 bench "Startup (no cluster call)" \

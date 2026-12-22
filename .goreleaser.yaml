@@ -34,7 +34,7 @@ homebrew_casks:
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
     homepage: https://github.com/bhat-ganesh/reel
-    description: "Fast, release-focused CLI for Kubernetes: everything about one Helm release in a single command"
+    description: "Fast, release-focused CLI for Kubernetes: everything about one release in a single command"
     license: Apache-2.0
     # no tap token yet → build the cask into dist/ but don't push it
     skip_upload: '{{ if isEnvSet "HOMEBREW_TAP_GITHUB_TOKEN" }}false{{ else }}true{{ end }}'

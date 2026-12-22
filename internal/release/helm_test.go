@@ -27,7 +27,7 @@ func TestDecode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("gz=%v: %v", gz, err)
 		}
-		if r.Name != "web" || r.Version != 3 || r.Info.Status != "deployed" || r.Chart.Metadata.Version != "1.2.0" || r.Manifest != "kind: Pod" {
+		if r.Name != "web" || r.Revision != 3 || r.Status != "deployed" || r.Package != "app-1.2.0" || r.Manifest != "kind: Pod" {
 			t.Fatalf("gz=%v: bad decode %+v", gz, r)
 		}
 	}
