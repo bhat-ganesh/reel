@@ -2,7 +2,7 @@
 
 # 🎣 reel
 
-**Reel in a release. Everything it owns, in one fast command.**
+**Everything about one app on Kubernetes, in one command.**
 
 [![ci](https://github.com/bhat-ganesh/reel/actions/workflows/ci.yml/badge.svg)](https://github.com/bhat-ganesh/reel/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/bhat-ganesh/reel?sort=semver)](https://github.com/bhat-ganesh/reel/releases)
@@ -18,40 +18,83 @@ https://github.com/user-attachments/assets/5d8e1d9c-6302-44a4-b69e-82f8fc12d092
 
 </div>
 
-You're on a shared cluster. The namespace has **500 releases** in it.
+Your app is a few dozen objects in a cluster full of thousands. `kubectl` needs you to know what to ask for, label by label. k9s shows you *everyone's* stuff, once it's done loading ☕.
 
-You type `helm list` and wait... and wait... 5 seconds later it's done, after decoding every release in the namespace and eating 1.3 GB of RAM. 🫠 You just want one app's pods, so you try `kubectl get all -l app.kubernetes.io/instance=my-app`. Half the release is missing, because the sub-charts use a different label. So you run it again with `release=my-app`. Then once more for the CronJobs, which have no labels at all. 🤦
+`reel` shows you **just yours**: name an app (reel calls it a *release*) and you get its pods, services, routes, secrets and custom resources, plus everything you'd want to do with them.
 
-So you give up and open k9s, and go make coffee ☕. You come back and it's still loading. Headlamp is thinking about it too. 🐌
+## ✨ What you get
 
-`reel` doesn't care about the other 499 releases. You give it **one release** and it fetches exactly that release's stuff: resources, pods, logs, a shell, history, rollback. It does that as fast as the API server can answer.
+### 👀 The whole picture
 
 ```console
-$ reel my-app                # how it's doing + its pods, svc, deploy, routes… in ~0.3s
-$ reel logs my-app web -a    # tail every web pod at once
-$ reel rails my-app          # your own shortcuts, from config 🚂
-$ reel roll my-app           # pick a revision, confirm, rolled back ⏪
+$ reel my-app
+📍 my-cluster › production › my-app
+✅ deployed · rev 12 · my-app-1.4.0 · 2h ago
+
+POD                            READY   STATUS    RESTARTS   AGE
+my-app-7c779f7dd6-7cvhx        2/2     Running   0          2h
+my-app-worker-5857f7c9b9-n4brl 1/1     Running   0          2h
+…then services, deployments, jobs, routes, secrets, custom resources
 ```
 
-## ⚡ How fast?
+Nobody else's pods, and no leftovers from last month's deploy. If the last deploy failed, you see why, and what's still running.
 
-Benchmarked with [hyperfine](https://github.com/sharkdp/hyperfine) on a real shared namespace (**481 releases**, EKS, from a laptop):
+### 🔍 Never type a full name again
+
+Leave the name out and a fuzzy picker opens. It's built in, and it's there whenever there's something to choose: releases, pods, containers, revisions.
+
+```console
+$ reel logs          # start typing: "pza" finds pizza-api
+$ reel logs .        # or a dot: the app for your current git branch
+```
+
+### 🔧 Then do something about it
+
+```console
+$ reel logs my-app -a      # every pod in one colorful stream
+$ reel desc my-app         # pick a type, pick an object, see it all
+$ reel exec my-app worker  # a shell in the worker
+$ reel diff my-app         # what changed in the last deploy?
+$ reel roll my-app         # …undo that ⏪
+```
+
+### 🚂 Make it yours
+
+Every team has its own console, scripts and custom resources. Put them in one small file and they become part of reel:
+
+```yaml
+# ~/.config/reel/config.yaml
+commands:
+  rails:                                      # → reel rails my-app
+    description: Rails console in a web pod
+    component: web
+    command: [bin/rails, console]
+  psql:                                       # → reel psql my-app
+    description: SQL shell
+    component: postgresql
+    command: [psql, -U, postgres]
+
+resources:                                    # → listed in `reel my-app`, next to its pods
+  - argoproj.io/v1alpha1/rollouts
+  - gateway.envoyproxy.io/v1alpha1/backendtrafficpolicies
+```
+
+- **Commands** find a running pod for you, run in its main container, and take extra arguments: `reel psql my-app -- -c 'select 1'`. They show up in `reel help` like any other.
+- **Custom resources** get the same treatment as built-in ones: they're listed with the columns their authors chose, and `reel desc` shows their spec, status and events. The ones in your app's own manifest are found **without any config**. List the types an operator creates for your app, and reel shows those that carry your app's label and belong to something in it.
+
+### ⚡ And it's quick, on any size of cluster
+
+On a real shared namespace with **481 releases** (EKS, from a laptop):
 
 | task | 🎣 reel | the usual way | |
 |---|---:|---|---:|
-| list releases | **241 ms** | `helm list`: 4963 ms | **21× faster** 🚀 |
-| everything in one release | **454 ms** | `helm get manifest \| kubectl get -f -`: 5167 ms | **11×** |
-| | | `kubectl get all,… -l …`: 2145 ms | **4.7×** |
-| pods of a release | **242 ms** | `kubectl get pods -l …`: 988 ms | **4×** |
-| history / values / manifest | **~300 ms** | `helm history` / `get values` / `get manifest`: 740–1010 ms | **2.5–3×** |
-| startup | **17 ms** | kubectl 25 ms · helm 29 ms | 🏎️ |
-| k9s / Headlamp on this namespace | | tens of seconds 🐌☕ | |
+| everything in one release | **0.45 s** | `kubectl get all,… -l …`: 2.1 s | **4.7×** |
+| pods of a release | **0.24 s** | `kubectl get pods -l …`: 1.0 s | **4×** |
+| list releases | **0.24 s** | `helm list`: 5.0 s and 1.3 GB of RAM 🫠 | **21×** 🚀 |
 
-Full tables, memory use and a script to reproduce on your own cluster: **[BENCHMARKS.md](BENCHMARKS.md)**.
+It only ever asks about your one app, so it barely slows down as the cluster grows: going from 160 to 986 releases, `helm list` went from 0.8 s to 4.6 s and `reel ls` from 0.04 s to 0.06 s. It's gentle on the API server too: no watches, nothing running in the background, and a cap on requests.
 
-📈 **The bigger the cluster, the bigger the gap.** `helm list` reads every release, so it slows down (and eats RAM) as the namespace grows. reel only reads the labels, so it barely notices: on a local test cluster, **0.8 s → 4.6 s** for helm and **0.04 s → 0.06 s** for reel going from 160 to 986 releases. [Details](BENCHMARKS.md#-the-bigger-the-cluster-the-bigger-the-gap).
-
-How it's done is in [DESIGN.md](DESIGN.md). Short version: it skips work 🦥 (only reads metadata, does no API discovery, reuses cached auth tokens) and runs every request in parallel 🐙.
+[All the benchmarks](BENCHMARKS.md), with a script to run them yourself · [How it works](DESIGN.md)
 
 ## 📦 Install
 
@@ -97,7 +140,7 @@ source <(reel completion zsh)    # or bash / fish
 | `reel yaml [rel]` · `y` | the Kubernetes YAML it was deployed as (`-r N` picks a revision) |
 | `reel vals [rel]` · `v` | the values it was deployed with (`-a` adds the defaults, `-r N`) |
 
-Plus [your own commands](#️-config-optional) 🚂
+Plus [your own commands](#-make-it-yours) 🚂
 
 **`[rel]`** is a name, `.` to fuzzy-match your **current git branch** (handy for review apps: `cd my-repo && reel logs .`), or nothing for a fuzzy picker 🔍
 
@@ -138,26 +181,22 @@ Ctrl-C at any prompt aborts. `roll` and `del` go through the tool that deployed 
 
 ## 🛠️ Config (optional)
 
-`~/.config/reel/config.yaml` (or `$REEL_CONFIG`). You can skip it entirely. Here's the handy stuff:
+`~/.config/reel/config.yaml` (or `$REEL_CONFIG`). Beyond [`commands` and `resources`](#-make-it-yours):
 
 ```yaml
-# context: my-review-cluster   # only to pin one instead of using kubeconfig's current
+context: my-review-cluster     # pin a cluster instead of using kubeconfig's current one
+namespace: review
 
-componentLabel: tier           # extra label key [part] matches (it already checks `component` and `app.kubernetes.io/component`)
+selectors:                     # which labels hold the release name (these two are the default)
+  - app.kubernetes.io/instance={release}
+  - release={release}
 
-resources:                     # extra types to show (CRDs in the release manifest are found automatically)
-  - gateway.envoyproxy.io/v1alpha1/backendtrafficpolicies
-
-commands:                      # → `reel rails my-app`  🚂
-  rails:
-    description: Rails console in a web pod
-    component: web
-    command: [bin/rails, console]
+componentLabel: tier           # extra label key [part] matches, besides `component`
 ```
 
-Every option is in [`examples/config.yaml`](examples/config.yaml).
+Every option, explained: [`examples/config.yaml`](examples/config.yaml).
 
-> 💡 A shortcut that only prints something (like `printenv`) should say `tty: false`. A terminal-less exec is more reliable for large or fast output; shells and consoles keep the default.
+> 💡 A command that only prints something (like `printenv`) should say `tty: false`. It's more reliable for large or fast output; shells and consoles keep the default.
 
 ## 🤔 FAQ
 

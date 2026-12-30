@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"strconv"
 	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func encode(t *testing.T, js string, gz bool) []byte {
@@ -46,5 +50,23 @@ func TestMerge(t *testing.T) {
 	}
 	if base["nested"].(map[string]any)["y"] != 2 {
 		t.Fatal("base mutated")
+	}
+}
+
+func TestUpdatedAt(t *testing.T) {
+	created := time.Unix(1_800_000_000, 0)
+	for name, c := range map[string]struct {
+		modified, want time.Time
+	}{
+		"copied from the previous revision": {created.Add(-time.Hour), created},
+		"status changed after creation":     {created.Add(time.Minute), created.Add(time.Minute)},
+	} {
+		m := metav1.ObjectMeta{CreationTimestamp: metav1.Time{Time: created}, Labels: map[string]string{"modifiedAt": strconv.FormatInt(c.modified.Unix(), 10)}}
+		if got := updatedAt(m); !got.Equal(c.want) {
+			t.Errorf("%s: got %v want %v", name, got, c.want)
+		}
+	}
+	if got := updatedAt(metav1.ObjectMeta{CreationTimestamp: metav1.Time{Time: created}}); !got.Equal(created) {
+		t.Errorf("no label: got %v", got)
 	}
 }

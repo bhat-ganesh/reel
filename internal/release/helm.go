@@ -51,17 +51,23 @@ func (Helm) List(ctx context.Context, c *kube.Client, allNamespaces bool) ([]Sum
 		if cur, ok := latest[key]; ok && cur.Revision >= rev {
 			continue
 		}
-		upd := m.CreationTimestamp.Time
-		if s, err := strconv.ParseInt(m.Labels["modifiedAt"], 10, 64); err == nil && s > 0 {
-			upd = time.Unix(s, 0)
-		}
-		latest[key] = Summary{Name: m.Labels["name"], Namespace: m.Namespace, Status: m.Labels["status"], Revision: rev, Updated: upd}
+		latest[key] = Summary{Name: m.Labels["name"], Namespace: m.Namespace, Status: m.Labels["status"], Revision: rev, Updated: updatedAt(m.ObjectMeta)}
 	}
 	out := make([]Summary, 0, len(latest))
 	for _, s := range latest {
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// updatedAt is when a revision last changed. An upgrade copies the previous revision's
+// modifiedAt label onto the new secret, so that label only counts if it's the later one.
+func updatedAt(m metav1.ObjectMeta) time.Time {
+	t := m.CreationTimestamp.Time
+	if s, err := strconv.ParseInt(m.Labels["modifiedAt"], 10, 64); err == nil && time.Unix(s, 0).After(t) {
+		t = time.Unix(s, 0)
+	}
+	return t
 }
 
 // helmRelease is the subset of Helm's release JSON that reel uses.
