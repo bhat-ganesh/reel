@@ -10,11 +10,11 @@
 
 </div>
 
-https://github.com/user-attachments/assets/5d8e1d9c-6302-44a4-b69e-82f8fc12d092
+https://github.com/user-attachments/assets/87633b8e-2780-4314-9ca1-a4c2b3d7867c
 
 <div align="center">
 
-<sub>🎬 70 seconds, with music · everything runs on a throwaway local cluster with invented releases</sub>
+<sub>🎬 2½ minutes, with music · everything runs on a throwaway local cluster with invented releases</sub>
 
 </div>
 
