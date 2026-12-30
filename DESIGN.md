@@ -77,7 +77,7 @@ The commands don't know about Helm. They ask `internal/release`, which has two s
 
 Sources are asked in order and the first one that knows a release wins. Supporting another tool means one more implementation in `Sources()`.
 
-- **Listing stays cheap.** All requests go out in parallel and ask for metadata only. The label ones are answered from the API server's cache and skip everything Helm manages on the server side, so next to nothing comes back. In a namespace with ~390 releases, `ls` took 230 ms without them and 233 ms with them.
+- **Listing stays cheap.** All requests go out in parallel and ask for metadata only. The label ones are answered from the API server's cache and skip everything Helm manages on the server side, so next to nothing comes back. If there are no Helm records at all (another tool rendered the chart, or you can't read secrets), a second round drops that filter. In a namespace with ~390 releases, `ls` took 230 ms without them and 233 ms with them.
 - **Helm reads** decode the storage secret `sh.helm.release.v1.<name>.v<rev>` directly. The output matches `helm get` byte for byte.
 - **Helm writes** use `helm.sh/helm/v4/pkg/action`, so hooks, waits and revision bookkeeping behave exactly like `helm`, without needing it installed. Both always ask first: `del` makes you type the release name.
 - **No guessing.** Kubernetes keeps rollout history per workload, not per release, and deleting by label can match too much. So without recorded revisions, reel doesn't offer `roll` or `del`.

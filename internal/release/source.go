@@ -74,6 +74,20 @@ func Sources(selectors []string) []Source {
 func List(ctx context.Context, c *kube.Client, srcs []Source, allNamespaces bool) (out []Summary, warn, err error) {
 	lists, errs := make([][]Summary, len(srcs)), make([]error, len(srcs))
 	forEach(len(srcs), len(srcs), func(i int) { lists[i], errs[i] = srcs[i].List(ctx, c, allNamespaces) })
+	recorded := false
+	for i, s := range srcs {
+		if _, ok := s.(Tracker); ok && len(lists[i]) > 0 {
+			recorded = true
+		}
+	}
+	if !recorded { // no records to rely on, so let the labels speak for everything
+		for i, s := range srcs {
+			if l, ok := s.(Labels); ok && errs[i] == nil {
+				l.IncludeHelm = true
+				lists[i], errs[i] = l.List(ctx, c, allNamespaces)
+			}
+		}
+	}
 	failed := 0
 	for _, e := range errs {
 		if e != nil {

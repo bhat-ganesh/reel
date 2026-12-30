@@ -120,3 +120,45 @@ func TestLabelsList(t *testing.T) {
 		t.Fatalf("queries: %v", queries)
 	}
 }
+
+// tracker is a fake Tracker: only List matters here.
+type tracker struct {
+	fake
+	Tracker
+}
+
+func (t tracker) List(ctx context.Context, c *kube.Client, all bool) ([]Summary, error) {
+	return t.fake.List(ctx, c, all)
+}
+
+func TestListWithoutHelmRecords(t *testing.T) {
+	// a chart's workload, labelled managed-by=Helm; the server honours the filter
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		items := ""
+		if strings.HasSuffix(r.URL.Path, "/deployments") && !strings.Contains(r.URL.Query().Get("labelSelector"), "!=Helm") {
+			items = `{"metadata":{"name":"d","namespace":"ns","creationTimestamp":"2026-01-01T00:00:00Z","labels":{"rel":"charted","app.kubernetes.io/managed-by":"Helm"},"annotations":{"meta.helm.sh/release-name":"charted"}}}`
+		}
+		_, _ = w.Write([]byte(`{"kind":"PartialObjectMetadataList","apiVersion":"meta.k8s.io/v1","metadata":{},"items":[` + items + `]}`))
+	}))
+	defer srv.Close()
+	m, err := metadata.NewForConfig(&rest.Config{Host: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, labels := &kube.Client{Namespace: "ns", Meta: m}, Labels{Selectors: []string{"rel={release}"}}
+	for name, tc := range map[string]struct {
+		helm fake
+		want string
+		warn bool
+	}{
+		"no records (Argo CD rendered the chart)": {fake{}, "charted", false},
+		"records can't be read":                   {fake{err: errors.New("secrets is forbidden")}, "charted", true},
+		"records exist: stay with the cheap list": {fake{list: []Summary{{Name: "other", Namespace: "ns"}}}, "other", false},
+	} {
+		out, warn, err := List(context.Background(), c, []Source{tracker{fake: tc.helm}, labels}, false)
+		if err != nil || len(out) != 1 || out[0].Name != tc.want || (warn != nil) != tc.warn {
+			t.Errorf("%s: out=%+v warn=%v err=%v", name, out, warn, err)
+		}
+	}
+}

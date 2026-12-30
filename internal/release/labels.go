@@ -16,6 +16,11 @@ import (
 // There's no record behind it, so no revisions: it is a Source but not a Tracker.
 type Labels struct {
 	Selectors []string // the config selectors, e.g. "app.kubernetes.io/instance={release}"
+
+	// IncludeHelm also lists what's marked as managed by Helm. That's normally left to
+	// the Helm source, but it has nothing to say when another tool rendered the chart
+	// (Argo CD) or when its records can't be read (no access to secrets).
+	IncludeHelm bool
 }
 
 var workloads = []schema.GroupVersionResource{
@@ -33,13 +38,16 @@ func (l Labels) List(ctx context.Context, c *kube.Client, allNamespaces bool) ([
 	if allNamespaces {
 		ns = metav1.NamespaceAll
 	}
-	keys := l.keys()
+	keys, filter := l.keys(), ",app.kubernetes.io/managed-by!=Helm"
+	if l.IncludeHelm {
+		filter = ""
+	}
 	n := len(keys) * len(workloads)
 	found, errs := make([][]metav1.PartialObjectMetadata, n), make([]error, n)
 	forEach(n, 8, func(i int) {
 		key := keys[i/len(workloads)]
 		r, err := c.Meta.Resource(workloads[i%len(workloads)]).Namespace(ns).List(ctx, metav1.ListOptions{
-			LabelSelector:   key + ",app.kubernetes.io/managed-by!=Helm",
+			LabelSelector:   key + filter,
 			ResourceVersion: "0",
 		})
 		if err != nil {
@@ -55,7 +63,7 @@ func (l Labels) List(ctx context.Context, c *kube.Client, allNamespaces bool) ([
 		}
 		for _, m := range items {
 			name := m.Labels[keys[i/len(workloads)]]
-			if name == "" || m.Annotations["meta.helm.sh/release-name"] != "" {
+			if name == "" || (!l.IncludeHelm && m.Annotations["meta.helm.sh/release-name"] != "") {
 				continue
 			}
 			key, upd := m.Namespace+"/"+name, lastChange(m.ObjectMeta)
