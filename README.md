@@ -8,11 +8,13 @@
 [![release](https://img.shields.io/github/v/release/bhat-ganesh/reel?sort=semver)](https://github.com/bhat-ganesh/reel/releases)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-<br>
+</div>
 
-![reel in action: helm list vs reel ls, the scaling chart, rel, and colorful logs](docs/demo.gif)
+https://github.com/user-attachments/assets/5d8e1d9c-6302-44a4-b69e-82f8fc12d092
 
-<sub>🎬 22-second teaser · [download the full 70-second film, with music](https://github.com/bhat-ganesh/reel/raw/main/docs/reel-demo.mp4) (MP4, 5 MB) · everything runs on a throwaway local cluster with invented releases</sub>
+<div align="center">
+
+<sub>🎬 70 seconds, with music · everything runs on a throwaway local cluster with invented releases</sub>
 
 </div>
 
